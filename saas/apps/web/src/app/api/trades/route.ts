@@ -127,6 +127,10 @@ export async function PATCH(req: NextRequest) {
         notes_entry = ${body.notes_entry !== undefined ? body.notes_entry : cur.notes_entry},
         notes_management = ${body.notes_management !== undefined ? body.notes_management : cur.notes_management},
         notes_exit = ${body.notes_exit !== undefined ? body.notes_exit : cur.notes_exit},
+        bg_trend = ${body.bg_trend !== undefined ? body.bg_trend : (cur.bg_trend ?? "Neutre")},
+        img_entry = ${body.img_entry !== undefined ? body.img_entry : cur.img_entry},
+        img_management = ${body.img_management !== undefined ? body.img_management : cur.img_management},
+        img_exit = ${body.img_exit !== undefined ? body.img_exit : cur.img_exit},
         closed_at = ${isClosed ? cur.closed_at || new Date().toISOString() : null},
         updated_at = NOW()
       WHERE id = ${id}

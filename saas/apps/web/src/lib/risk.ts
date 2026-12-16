@@ -46,6 +46,10 @@ export interface TradeRow {
   notes_entry: string;
   notes_management: string;
   notes_exit: string;
+  bg_trend?: string;
+  img_entry?: string | null;
+  img_management?: string | null;
+  img_exit?: string | null;
   opened_at: string;
   closed_at: string | null;
 }

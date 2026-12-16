@@ -10,6 +10,7 @@ import {
   ChevronDown,
   ChevronUp,
   Clock,
+  ImagePlus,
   Mail,
   Menu,
   PauseCircle,
@@ -25,7 +26,8 @@ import {
   TrendingUp,
   X,
 } from "lucide-react";
-import { OpportunityChart, type CandlePoint } from "./OpportunityChart";
+import { TradingViewChart } from "./TradingViewChart";
+import { AnalyticsView } from "./AnalyticsView";
 import { CHECKLIST_12_ITEMS, FOREX_28_PAIRS, S2_TYPES, TIMEFRAMES } from "@/lib/constants";
 import { estimateLotSize, type AccountSettings, type RiskSummary, type TradeRow } from "@/lib/risk";
 
@@ -52,7 +54,7 @@ export interface OpportunityRow {
   news_warning: string;
   comment: string;
   alert_sent: boolean;
-  candles_json: CandlePoint[] | null;
+  candles_json: unknown;
   updated_at: string;
 }
 
@@ -127,6 +129,10 @@ export function DashboardApp({ initialData }: { initialData: DashboardData }) {
   const [notifOpen, setNotifOpen] = useState(false);
   const [showRiskTables, setShowRiskTables] = useState(false);
   const [openDetailsOppId, setOpenDetailsOppId] = useState<number | null>(null);
+  const [openChartOppId, setOpenChartOppId] = useState<number | null>(
+    initialData.opportunities[0]?.id ?? null
+  );
+  const [lightboxImg, setLightboxImg] = useState<{ title: string; src: string } | null>(null);
   const [phaseFilter, setPhaseFilter] = useState<string>("Actives");
   const [expandedTradeId, setExpandedTradeId] = useState<number | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -321,6 +327,31 @@ export function DashboardApp({ initialData }: { initialData: DashboardData }) {
     }
   };
 
+  const handleImageUpload = async (
+    tradeId: number,
+    field: "img_entry" | "img_management" | "img_exit",
+    file: File
+  ) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        const maxW = 1280;
+        const scale = img.width > maxW ? maxW / img.width : 1;
+        const canvas = document.createElement("canvas");
+        canvas.width = Math.round(img.width * scale);
+        canvas.height = Math.round(img.height * scale);
+        const ctx = canvas.getContext("2d");
+        if (!ctx) return;
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        const dataUrl = canvas.toDataURL("image/jpeg", 0.78);
+        patchTrade(tradeId, { [field]: dataUrl }, "Capture graphique enregistrée.");
+      };
+      img.src = String(reader.result);
+    };
+    reader.readAsDataURL(file);
+  };
+
   const filteredOpps = useMemo(() => {
     if (phaseFilter === "Actives") {
       return data.opportunities.filter((o) => o.phase === "Surveillance" || o.phase === "Construction" || o.phase === "En cours");
@@ -328,40 +359,6 @@ export function DashboardApp({ initialData }: { initialData: DashboardData }) {
     if (phaseFilter === "Toutes") return data.opportunities;
     return data.opportunities.filter((o) => o.phase === phaseFilter);
   }, [data.opportunities, phaseFilter]);
-
-  const statGroups = useMemo(() => {
-    const closed = data.trades.filter(
-      (t) => t.status === "Take profit" || t.status === "Gains" || t.status === "Stop loss"
-    );
-    const build = (keyFn: (t: TradeRow) => string) => {
-      const map = new Map<string, { label: string; count: number; wins: number; losses: number; sumR: number; sumPct: number }>();
-      for (const t of closed) {
-        const label = keyFn(t) || "Non renseigné";
-        const cur = map.get(label) || { label, count: 0, wins: 0, losses: 0, sumR: 0, sumPct: 0 };
-        const r = Number(t.result_r ?? 0);
-        const pct = Number(t.result_pct ?? 0);
-        cur.count += 1;
-        if (r > 0) cur.wins += 1;
-        if (r < 0) cur.losses += 1;
-        cur.sumR = Number((cur.sumR + r).toFixed(2));
-        cur.sumPct = Number((cur.sumPct + pct).toFixed(2));
-        map.set(label, cur);
-      }
-      return Array.from(map.values()).sort((a, b) => b.sumR - a.sumR);
-    };
-
-    return [
-      { title: "Actifs", rows: build((t) => t.pair) },
-      { title: "Unités de temps", rows: build((t) => t.timeframe) },
-      { title: "Structure 1", rows: build((t) => t.structure_1) },
-      { title: "Structure 2", rows: build((t) => t.structure_2) },
-      { title: "Fondation", rows: build((t) => t.foundation) },
-      { title: "Type d'entrée", rows: build((t) => t.entry_type) },
-      { title: "Jours", rows: build((t) => t.day_of_week) },
-      { title: "Mois", rows: build((t) => t.month_name) },
-      { title: "Heures", rows: build((t) => t.entry_hour) },
-    ];
-  }, [data.trades]);
 
   const { settings, risk } = data;
   const activeOppCount = data.opportunities.filter(
@@ -993,15 +990,19 @@ export function DashboardApp({ initialData }: { initialData: DashboardData }) {
                         </div>
                       </div>
 
-                      <OpportunityChart
-                        pair={opp.pair}
-                        direction={opp.direction}
-                        entryPrice={opp.entry_price}
-                        stopLoss={opp.stop_loss}
-                        takeProfit={opp.take_profit}
-                        ema100={opp.ema_100}
-                        candles={opp.candles_json}
-                      />
+                      <div className="space-y-2">
+                        <button
+                          type="button"
+                          onClick={() => setOpenChartOppId(openChartOppId === opp.id ? null : opp.id)}
+                          className="btn-surface inline-flex items-center gap-1.5 h-8 px-3 text-[12px] font-medium cursor-pointer"
+                        >
+                          {openChartOppId === opp.id ? <ChevronUp className="size-3.5" /> : <ChevronDown className="size-3.5" />}
+                          {openChartOppId === opp.id ? "Masquer le graphique TradingView" : "Afficher le graphique TradingView réel"}
+                        </button>
+                        {openChartOppId === opp.id && (
+                          <TradingViewChart pair={opp.pair} timeframe={opp.timeframe} height={340} />
+                        )}
+                      </div>
 
                       <div className="rounded-[10px] border border-[var(--border)] bg-[var(--sidebar)] px-3.5 py-2.5 text-[13px] text-[var(--foreground)] leading-relaxed">
                         {opp.trigger_condition}
@@ -1206,21 +1207,62 @@ export function DashboardApp({ initialData }: { initialData: DashboardData }) {
                             </div>
                           </div>
 
+                          {/* 3 Graphiques de suivi (exactement comme Notion : Prise de position, Management, Clôture) */}
                           <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                            {[
-                              { key: "notes_entry", label: "Prise de position", val: trade.notes_entry },
-                              { key: "notes_management", label: "Management", val: trade.notes_management },
-                              { key: "notes_exit", label: "Clôture", val: trade.notes_exit },
-                            ].map((sec) => (
-                              <div key={sec.key} className="space-y-1">
-                                <label className="text-[12px] font-medium text-[var(--foreground)]">{sec.label}</label>
+                            {(
+                              [
+                                { imgKey: "img_entry", noteKey: "notes_entry", label: "Graphique de la prise de position", imgVal: trade.img_entry, noteVal: trade.notes_entry },
+                                { imgKey: "img_management", noteKey: "notes_management", label: "Graphique du management du trade", imgVal: trade.img_management, noteVal: trade.notes_management },
+                                { imgKey: "img_exit", noteKey: "notes_exit", label: "Graphique de clôture de position", imgVal: trade.img_exit, noteVal: trade.notes_exit },
+                              ] as const
+                            ).map((sec) => (
+                              <div key={sec.imgKey} className="rounded-[10px] border border-[var(--border)] bg-[var(--sidebar)] p-3 space-y-2">
+                                <div className="flex items-center justify-between gap-2">
+                                  <label className="text-[12px] font-semibold text-[var(--foreground)]">{sec.label}</label>
+                                  {sec.imgVal && (
+                                    <button
+                                      type="button"
+                                      onClick={() => patchTrade(trade.id, { [sec.imgKey]: null }, "Capture supprimée.")}
+                                      className="text-[11px] text-[var(--text-muted)] hover:text-[var(--danger)] cursor-pointer"
+                                    >
+                                      Retirer
+                                    </button>
+                                  )}
+                                </div>
+
+                                {sec.imgVal ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => setLightboxImg({ title: `${trade.pair} · ${sec.label}`, src: sec.imgVal! })}
+                                    className="block w-full overflow-hidden rounded-[8px] border border-[var(--border)] bg-white cursor-zoom-in"
+                                  >
+                                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                                    <img src={sec.imgVal} alt={sec.label} className="w-full h-32 object-cover" />
+                                  </button>
+                                ) : (
+                                  <label className="flex flex-col items-center justify-center h-28 rounded-[8px] border border-dashed border-[var(--border-control)] bg-[var(--surface)] text-[12px] text-[var(--text-muted)] hover:border-[#007F5F] hover:text-[var(--brand-text)] transition cursor-pointer">
+                                    <ImagePlus className="size-4 mb-1" />
+                                    <span>Ajouter une capture</span>
+                                    <input
+                                      type="file"
+                                      accept="image/*"
+                                      className="hidden"
+                                      onChange={(e) => {
+                                        const f = e.target.files?.[0];
+                                        if (f) handleImageUpload(trade.id, sec.imgKey, f);
+                                      }}
+                                    />
+                                  </label>
+                                )}
+
                                 <textarea
-                                  defaultValue={sec.val}
+                                  defaultValue={sec.noteVal}
                                   onBlur={(e) => {
-                                    if (e.target.value !== sec.val) patchTrade(trade.id, { [sec.key]: e.target.value }, "Notes enregistrées.");
+                                    if (e.target.value !== sec.noteVal) patchTrade(trade.id, { [sec.noteKey]: e.target.value }, "Notes enregistrées.");
                                   }}
                                   rows={2}
-                                  className="w-full rounded-[8px] border border-[var(--border-control)] bg-[var(--surface)] px-2.5 py-2 text-[12.5px]"
+                                  placeholder="Commentaire sur cette étape..."
+                                  className="w-full rounded-[8px] border border-[var(--border-control)] bg-[var(--surface)] px-2.5 py-1.5 text-[12px]"
                                 />
                               </div>
                             ))}
@@ -1241,37 +1283,7 @@ export function DashboardApp({ initialData }: { initialData: DashboardData }) {
           )}
 
           {tab === "journal" && journalSubTab === "stats" && (
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-              {statGroups.map((group) => (
-                <div key={group.title} className="ac-card p-4">
-                  <h3 className="text-[13px] font-semibold text-[var(--foreground)] mb-2.5">{group.title}</h3>
-                  {group.rows.length === 0 ? (
-                    <p className="text-[12px] text-[var(--text-muted)]">Aucune donnée clôturée.</p>
-                  ) : (
-                    <table className="w-full">
-                      <thead>
-                        <tr className="text-left text-[var(--text-muted)] border-b border-[var(--border-subtle)]">
-                          <th className="py-1">Critère</th>
-                          <th className="py-1 text-right">Win</th>
-                          <th className="py-1 text-right">R</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {group.rows.map((r) => (
-                          <tr key={r.label} className="border-b border-[var(--border-subtle)] last:border-0 text-[var(--text-secondary)]">
-                            <td className="py-1.5 font-medium text-[var(--foreground)]">{r.label}</td>
-                            <td className="py-1.5 text-right font-mono">{Math.round((r.wins / r.count) * 100)} %</td>
-                            <td className={`py-1.5 text-right font-mono font-semibold ${r.sumR >= 0 ? "text-[var(--success)]" : "text-[var(--danger)]"}`}>
-                              {r.sumR >= 0 ? "+" : ""}{r.sumR}
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  )}
-                </div>
-              ))}
-            </div>
+            <AnalyticsView trades={data.trades} risk={risk} />
           )}
 
           {/* ==================== 4. PARAMÈTRES ==================== */}
@@ -1373,6 +1385,34 @@ export function DashboardApp({ initialData }: { initialData: DashboardData }) {
           )}
         </main>
       </div>
+
+      {/* Lightbox plein écran pour les captures du journal */}
+      {lightboxImg && (
+        <div
+          className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4"
+          onClick={() => setLightboxImg(null)}
+        >
+          <div
+            className="max-w-5xl w-full bg-[var(--surface)] rounded-[16px] overflow-hidden border border-[var(--border)] shadow-lg"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between px-4 py-3 border-b border-[var(--border)]">
+              <span className="text-[13.5px] font-semibold text-[var(--foreground)]">{lightboxImg.title}</span>
+              <button
+                type="button"
+                onClick={() => setLightboxImg(null)}
+                className="inline-flex size-8 items-center justify-center rounded-lg hover:bg-[var(--surface-hover)] cursor-pointer"
+              >
+                <X className="size-4" />
+              </button>
+            </div>
+            <div className="p-3 bg-[var(--background)]">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={lightboxImg.src} alt={lightboxImg.title} className="w-full max-h-[78vh] object-contain rounded-lg" />
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

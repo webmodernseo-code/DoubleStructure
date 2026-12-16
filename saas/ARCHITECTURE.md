@@ -1,6 +1,13 @@
 # Architecture — SaaS Double Structure (MT5 + Gmail + Journal Automatique)
 
-Vision produit : **un SaaS en ligne (Vercel + Neon) simple, épuré et discipliné qui applique exactement tout ce qui est en place dans Notion — en automatique** — avec suivi hebdomadaire guidé par **Gmail** jusqu'à la prise de **2 opportunités concrètes maximum par semaine** sur **MetaTrader 5 (MT5)**.
+## Etat opérationnel au 16 décembre 2026
+
+- Le tableau Next.js est déployé via GitHub et Coolify sur le VPS Ubuntu ; Neon est configuré et son schéma SaaS est présent. Le pipeline et le journal sont vides.
+- Le domaine `doublestructure.webmodernseo.co` présente un certificat TLS auto-signé dans les vérifications du worker. Les clients Python le rejettent ; la connexion worker-SaaS n'est donc pas validée.
+- Le worker Python MT5 n'est pas déployé sur ce VPS Ubuntu. Le worker actuel requiert Windows et un terminal MT5 actif ; l'essai Ubuntu/Wine reste expérimental.
+- La file d'ordres semi-automatique existe côté SaaS, mais aucun ordre n'atteindra MT5 tant que le certificat public et le worker compatible ne sont pas opérationnels. Les données de trading ne sont pas encore synchronisées depuis MT5.
+
+Vision produit : **un SaaS en ligne (Coolify + Neon) simple, épuré et discipliné qui applique exactement tout ce qui est en place dans Notion — en automatique** — avec suivi hebdomadaire guidé par **Gmail** jusqu'à la prise de **2 opportunités concrètes maximum par semaine** sur **MetaTrader 5 (MT5)**.
 
 ---
 
@@ -54,7 +61,7 @@ saas/
 ```
 
 ### Stack recommandée (léger, moderne, gratuit pour démarrer)
-- **Frontend & API** : **Next.js** (TypeScript, Tailwind CSS) déployé sur **Vercel**.
+- **Frontend & API** : **Next.js** (TypeScript, Tailwind CSS) déployé sur **Coolify**.
 - **Base de données** : **PostgreSQL (Neon)** — stocke `accounts`, `opportunities` (Pipeline), `trades` (Journal), `alerts`, `risk_state` (palier Drawdown / sommet Profit mensuel).
 - **Worker MT5 (Python)** : tourne localement sur le PC Windows à côté de MT5 (ou sur un petit VPS Windows MT5) et pousse les opportunités + prix + statut du compte vers l'API du SaaS.
 - **Alertes** : **Gmail (SMTP + Mot de passe d'application)** — 100 % gratuit, natif sur mobile et desktop, zéro application tierce.

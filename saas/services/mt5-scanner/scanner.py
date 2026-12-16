@@ -8,6 +8,7 @@ et synchronise les opportunités + bougies OHLC vers le SaaS en ligne.
 import os
 import time
 from datetime import datetime
+from urllib.parse import urlsplit
 import pytz
 import requests
 import pandas as pd
@@ -21,7 +22,7 @@ except ImportError:
 
 load_dotenv()
 
-SAAS_API_URL = os.getenv("SAAS_API_URL", "http://localhost:3000").rstrip("/")
+SAAS_API_URL = os.getenv("SAAS_API_URL", "https://doublestructure.webmodernseo.co").rstrip("/")
 SCANNER_API_KEY = os.getenv("SCANNER_API_KEY", "ds-mt5-secret-change-me")
 SYMBOL_SUFFIX = os.getenv("MT5_SYMBOL_SUFFIX", "")
 EXPECTED_MT5_SERVER = os.getenv("MT5_EXPECTED_SERVER", "MetaQuotes-Demo")
@@ -50,6 +51,19 @@ if mt5 is not None:
     }
 
 
+def validate_worker_connection():
+    endpoint = urlsplit(SAAS_API_URL)
+    local_http = endpoint.scheme == "http" and endpoint.hostname in {"localhost", "127.0.0.1", "::1"}
+    if endpoint.scheme != "https" and not local_http:
+        raise RuntimeError("SAAS_API_URL doit utiliser HTTPS (HTTP est permis uniquement en local).")
+    if not endpoint.hostname:
+        raise RuntimeError("SAAS_API_URL invalide")
+    if not SCANNER_API_KEY or SCANNER_API_KEY in {
+        "ds-mt5-secret-change-me", "change-this-secret-token", "generate-a-long-random-secret"
+    }:
+        raise RuntimeError("SCANNER_API_KEY manquante ou valeur exemple non remplacée")
+
+
 def is_valid_paris_window(now_paris: datetime) -> bool:
     if now_paris.month == 3:
         return False
@@ -60,8 +74,7 @@ def is_valid_paris_window(now_paris: datetime) -> bool:
 
 def get_worker_config(force: bool = False):
     global _CONFIG_CACHE, _CONFIG_CACHE_AT
-    if not SCANNER_API_KEY or SCANNER_API_KEY == "ds-mt5-secret-change-me":
-        raise RuntimeError("SCANNER_API_KEY manquante")
+    validate_worker_connection()
     if not force and _CONFIG_CACHE is not None and time.monotonic() - _CONFIG_CACHE_AT < 60:
         return _CONFIG_CACHE
     response = requests.get(
@@ -424,6 +437,7 @@ def process_mt5_order_queue():
 
 
 if __name__ == "__main__":
+    validate_worker_connection()
     print(f"Worker MT5 Double Structure démarré (intervalle : {DEFAULT_INTERVAL_HOURS}h -> {SAAS_API_URL})")
     last_scan_ts = 0.0
     while True:

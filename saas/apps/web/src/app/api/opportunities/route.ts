@@ -139,12 +139,23 @@ export async function PATCH(req: NextRequest) {
   try {
     const body = await req.json();
     const sql = getSql();
+    const id = Number(body.id);
+    const curRows = await sql`SELECT * FROM opportunities WHERE id = ${id}`;
+    if (curRows.length === 0) {
+      return NextResponse.json({ error: "Opportunité introuvable" }, { status: 404 });
+    }
+    const cur = curRows[0];
+
     const res = await sql`
       UPDATE opportunities
-      SET phase = COALESCE(${body.phase ?? null}, phase),
-          comment = COALESCE(${body.comment ?? null}, comment),
-          updated_at = NOW()
-      WHERE id = ${Number(body.id)}
+      SET
+        phase = ${body.phase !== undefined ? body.phase : cur.phase},
+        comment = ${body.comment !== undefined ? body.comment : cur.comment},
+        news_warning = ${body.news_warning !== undefined ? body.news_warning : cur.news_warning},
+        tv_chart_url = ${body.tv_chart_url !== undefined ? body.tv_chart_url : (cur.tv_chart_url ?? "")},
+        analysis_img = ${body.analysis_img !== undefined ? body.analysis_img : cur.analysis_img},
+        updated_at = NOW()
+      WHERE id = ${id}
       RETURNING *
     `;
     return NextResponse.json({ opportunity: res[0] });

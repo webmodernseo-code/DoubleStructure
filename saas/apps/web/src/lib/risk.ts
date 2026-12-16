@@ -50,6 +50,7 @@ export interface TradeRow {
   img_entry?: string | null;
   img_management?: string | null;
   img_exit?: string | null;
+  mt5_ticket?: number | null;
   opened_at: string;
   closed_at: string | null;
 }

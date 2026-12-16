@@ -239,11 +239,95 @@ def run_scan_once(force: bool = False):
         print("Briefing du dimanche soir déclenché.")
 
 
+def process_mt5_order_queue():
+    """Exécute sur le compte démo MT5 les ordres envoyés depuis le SaaS (apparaissent instantanément sur MT5 mobile)."""
+    if mt5 is None:
+        return
+    try:
+        resp = requests.get(
+            f"{SAAS_API_URL}/api/mt5/orders",
+            headers={"x-scanner-key": SCANNER_API_KEY},
+            timeout=15,
+        )
+        if resp.status_code != 200:
+            return
+        orders = resp.json().get("orders", [])
+        if not orders:
+            return
+    except Exception:
+        return
+
+    if not mt5.initialize():
+        return
+
+    try:
+        for order in orders:
+            symbol = order["pair"].replace("/", "") + SYMBOL_SUFFIX
+            info = mt5.symbol_info(symbol)
+            if info is None:
+                requests.patch(
+                    f"{SAAS_API_URL}/api/mt5/orders",
+                    json={"id": order["id"], "status": "failed", "error_message": f"Symbole {symbol} introuvable sur MT5"},
+                    headers={"x-scanner-key": SCANNER_API_KEY},
+                    timeout=15,
+                )
+                continue
+            if not info.visible:
+                mt5.symbol_select(symbol, True)
+
+            tick = mt5.symbol_info_tick(symbol)
+            is_buy = order["direction"] == "Achat"
+            price = tick.ask if is_buy else tick.bid
+            order_type = mt5.ORDER_TYPE_BUY if is_buy else mt5.ORDER_TYPE_SELL
+
+            req = {
+                "action": mt5.TRADE_ACTION_DEAL,
+                "symbol": symbol,
+                "volume": float(order["lot_size"]),
+                "type": order_type,
+                "price": price,
+                "deviation": 20,
+                "magic": 202612,
+                "comment": "DoubleStructure SaaS",
+                "type_time": mt5.ORDER_TIME_GTC,
+                "type_filling": mt5.ORDER_FILLING_IOC,
+            }
+            if order.get("stop_loss"):
+                req["sl"] = float(order["stop_loss"])
+            if order.get("take_profit"):
+                req["tp"] = float(order["take_profit"])
+
+            result = mt5.order_send(req)
+            if result is not None and result.retcode == mt5.TRADE_RETCODE_DONE:
+                print(f"[MT5] Ordre exécuté : {symbol} {order['direction']} {order['lot_size']} lot (Ticket #{result.order})")
+                requests.patch(
+                    f"{SAAS_API_URL}/api/mt5/orders",
+                    json={"id": order["id"], "status": "executed", "mt5_ticket": int(result.order)},
+                    headers={"x-scanner-key": SCANNER_API_KEY},
+                    timeout=15,
+                )
+            else:
+                err_msg = str(result.comment if result else mt5.last_error())
+                print(f"[MT5] Échec ordre {symbol} : {err_msg}")
+                requests.patch(
+                    f"{SAAS_API_URL}/api/mt5/orders",
+                    json={"id": order["id"], "status": "failed", "error_message": err_msg},
+                    headers={"x-scanner-key": SCANNER_API_KEY},
+                    timeout=15,
+                )
+    finally:
+        mt5.shutdown()
+
+
 if __name__ == "__main__":
     print(f"Worker MT5 Double Structure démarré (intervalle : {DEFAULT_INTERVAL_HOURS}h -> {SAAS_API_URL})")
+    last_scan_ts = 0.0
     while True:
         try:
-            # Récupère la fréquence X configurée dans le SaaS si disponible
+            # 1) Vérifie la file d'ordres MT5 toutes les 10s (sync quasi instantanée vers MT5 mobile)
+            process_mt5_order_queue()
+
+            # 2) Lance le scan 28 paires toutes les X heures
             interval_h = DEFAULT_INTERVAL_HOURS
             try:
                 cfg = requests.get(f"{SAAS_API_URL}/api/dashboard", timeout=15).json()
@@ -251,8 +335,11 @@ if __name__ == "__main__":
             except Exception:
                 pass
 
-            run_scan_once(force=False)
-            time.sleep(int(interval_h * 3600))
+            if time.time() - last_scan_ts >= interval_h * 3600:
+                run_scan_once(force=False)
+                last_scan_ts = time.time()
+
+            time.sleep(10)
         except Exception as exc:
             print(f"Erreur worker MT5 : {exc}")
-            time.sleep(300)
+            time.sleep(30)

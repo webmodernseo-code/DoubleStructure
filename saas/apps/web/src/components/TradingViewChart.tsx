@@ -62,8 +62,8 @@ export function TradingViewChart({ pair, timeframe, height = 340 }: TradingViewC
       allow_symbol_change: false,
       hide_side_toolbar: false,
       hide_top_toolbar: false,
-      save_image: false,
-      calendar: false,
+      save_image: true,
+      calendar: true,
       studies: [
         {
           id: "MAExp@tv-basicstudies",
@@ -85,7 +85,7 @@ export function TradingViewChart({ pair, timeframe, height = 340 }: TradingViewC
     <div className="rounded-[12px] border border-[var(--border)] bg-[var(--surface)] overflow-hidden">
       <div className="flex items-center justify-between px-3.5 py-2 border-b border-[var(--border-subtle)] bg-[var(--sidebar)] text-[12px]">
         <span className="font-medium text-[var(--foreground)]">
-          TradingView Live · <span className="font-mono">{symbol}</span> ({timeframe}) · EMA 100
+          TradingView Live · <span className="font-mono">{symbol}</span> ({timeframe}) · EMA 100 · Annonces éco
         </span>
         <a
           href={`https://www.tradingview.com/chart/?symbol=${encodeURIComponent(symbol)}&interval=${interval}`}

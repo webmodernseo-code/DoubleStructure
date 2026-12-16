@@ -10,6 +10,8 @@ import {
   ChevronDown,
   ChevronUp,
   Clock,
+  Copy,
+  ExternalLink,
   ImagePlus,
   Mail,
   Maximize2,
@@ -18,6 +20,7 @@ import {
   PlayCircle,
   Plus,
   RefreshCw,
+  Send,
   Settings,
   ShieldCheck,
   SlidersHorizontal,
@@ -29,6 +32,7 @@ import {
 } from "lucide-react";
 import { TradingViewChart } from "./TradingViewChart";
 import { AnalyticsView } from "./AnalyticsView";
+import { CustomSelect } from "./CustomSelect";
 import { CHECKLIST_12_ITEMS, FOREX_28_PAIRS, S2_TYPES, TIMEFRAMES } from "@/lib/constants";
 import { estimateLotSize, type AccountSettings, type RiskSummary, type TradeRow } from "@/lib/risk";
 
@@ -55,6 +59,8 @@ export interface OpportunityRow {
   news_warning: string;
   comment: string;
   alert_sent: boolean;
+  tv_chart_url?: string;
+  analysis_img?: string | null;
   candles_json: unknown;
   updated_at: string;
 }
@@ -136,6 +142,8 @@ export function DashboardApp({ initialData }: { initialData: DashboardData }) {
   const [studioOpp, setStudioOpp] = useState<OpportunityRow | null>(null);
   const [studioChecklist, setStudioChecklist] = useState<boolean[]>(() => CHECKLIST_12_ITEMS.map(() => false));
   const [studioImg, setStudioImg] = useState<string | null>(null);
+  const [studioTvUrl, setStudioTvUrl] = useState<string>("");
+  const [studioNews, setStudioNews] = useState<string>("");
   const [studioNote, setStudioNote] = useState<string>("");
   const [lightboxImg, setLightboxImg] = useState<{ title: string; src: string } | null>(null);
   const [phaseFilter, setPhaseFilter] = useState<string>("Actives");
@@ -368,8 +376,10 @@ export function DashboardApp({ initialData }: { initialData: DashboardData }) {
   const openAnalysisStudio = async (opp: OpportunityRow) => {
     setStudioOpp(opp);
     setStudioChecklist(CHECKLIST_12_ITEMS.map(() => false));
-    setStudioImg(null);
-    setStudioNote(opp.trigger_condition || "");
+    setStudioImg(opp.analysis_img ?? null);
+    setStudioTvUrl(opp.tv_chart_url ?? "");
+    setStudioNews(opp.news_warning ?? "");
+    setStudioNote(opp.comment || opp.trigger_condition || "");
     if (opp.phase !== "En consultation" && opp.phase !== "En cours") {
       await fetch("/api/opportunities", {
         method: "PATCH",
@@ -380,19 +390,64 @@ export function DashboardApp({ initialData }: { initialData: DashboardData }) {
     }
   };
 
-  const updateOppPhase = async (id: number, phase: OpportunityRow["phase"], msg: string) => {
-    setBusy(`phase-${id}`);
+  const patchOpportunity = async (id: number, patch: Record<string, unknown>, msg?: string) => {
+    setBusy(`opp-${id}`);
     try {
-      await fetch("/api/opportunities", {
+      const res = await fetch("/api/opportunities", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ id, phase }),
+        body: JSON.stringify({ id, ...patch }),
       });
+      if (!res.ok) throw new Error("Erreur de sauvegarde");
       await refresh();
-      notify("ok", msg);
+      if (msg) notify("ok", msg);
+    } catch (e) {
+      notify("err", e instanceof Error ? e.message : "Erreur");
     } finally {
       setBusy(null);
     }
+  };
+
+  const sendOrderToMt5 = async (params: {
+    tradeId?: number;
+    pair: string;
+    direction: "Achat" | "Vente";
+    lotSize: number;
+    stopLoss?: number | null;
+    takeProfit?: number | null;
+  }) => {
+    setBusy(`mt5-${params.tradeId ?? params.pair}`);
+    try {
+      const res = await fetch("/api/mt5/orders", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          trade_id: params.tradeId ?? null,
+          pair: params.pair,
+          direction: params.direction,
+          lot_size: params.lotSize,
+          stop_loss: params.stopLoss ?? null,
+          take_profit: params.takeProfit ?? null,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || "Erreur d'envoi MT5");
+      notify("ok", `Ordre ${params.pair} (${params.lotSize} lot) mis en file pour MT5 — apparaîtra sur ton téléphone dès exécution.`);
+    } catch (e) {
+      notify("err", e instanceof Error ? e.message : "Erreur MT5");
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const copyForMt5Mobile = async (pair: string, direction: string, lot: number | null, sl: number | null, tp: number | null) => {
+    const text = `${pair} | ${direction} | Lot: ${lot ?? "—"} | SL: ${sl ?? "—"} | TP: ${tp ?? "—"}`;
+    await navigator.clipboard.writeText(text);
+    notify("ok", "Paramètres MT5 copiés — prêts à coller sur ton téléphone.");
+  };
+
+  const updateOppPhase = async (id: number, phase: OpportunityRow["phase"], msg: string) => {
+    await patchOpportunity(id, { phase }, msg);
   };
 
   const filteredOpps = useMemo(() => {
@@ -1061,6 +1116,70 @@ export function DashboardApp({ initialData }: { initialData: DashboardData }) {
                         {opp.trigger_condition}
                       </div>
 
+                      {/* Annonces économiques & notes persistantes directement éditables dans le Pipeline */}
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                        <div className="rounded-[10px] border border-[var(--warning-border)] bg-[var(--warning-bg)]/60 p-3 space-y-1">
+                          <label className="block text-[11.5px] font-semibold text-[var(--warning)]">
+                            Annonces économiques à surveiller (NFP, CPI, FOMC, taux)
+                          </label>
+                          <input
+                            defaultValue={opp.news_warning}
+                            onBlur={(e) => {
+                              if (e.target.value !== opp.news_warning) {
+                                patchOpportunity(opp.id, { news_warning: e.target.value }, "Annonce économique enregistrée.");
+                              }
+                            }}
+                            placeholder="Ex. Mercredi 14h30 Ventes au détail USD, Jeudi 14h15 BCE..."
+                            className="w-full h-8 rounded-[8px] border border-[var(--warning-border)] bg-white px-2.5 text-[12px] text-[var(--foreground)] focus:outline-none"
+                          />
+                        </div>
+                        <div className="rounded-[10px] border border-[var(--border)] bg-[var(--sidebar)] p-3 space-y-1">
+                          <div className="flex items-center justify-between">
+                            <label className="block text-[11.5px] font-semibold text-[var(--foreground)]">
+                              Notes de suivi & lien graphique TradingView sauvegardé
+                            </label>
+                            {opp.tv_chart_url && (
+                              <a
+                                href={opp.tv_chart_url}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="inline-flex items-center gap-1 text-[11.5px] font-medium text-[var(--brand-text)] hover:underline"
+                              >
+                                Mon tracé TV
+                                <ExternalLink className="size-3" />
+                              </a>
+                            )}
+                          </div>
+                          <input
+                            defaultValue={opp.comment}
+                            onBlur={(e) => {
+                              if (e.target.value !== opp.comment) {
+                                patchOpportunity(opp.id, { comment: e.target.value }, "Note du pipeline enregistrée.");
+                              }
+                            }}
+                            placeholder="Note personnelle sur ce setup..."
+                            className="w-full h-8 rounded-[8px] border border-[var(--border)] bg-white px-2.5 text-[12px] text-[var(--foreground)] focus:outline-none"
+                          />
+                        </div>
+                      </div>
+
+                      {opp.analysis_img && (
+                        <div className="flex items-center gap-3 rounded-[10px] border border-[var(--border)] bg-[var(--sidebar)] p-2.5">
+                          <button
+                            type="button"
+                            onClick={() => setLightboxImg({ title: `${opp.pair} · Analyse sauvegardée`, src: opp.analysis_img! })}
+                            className="shrink-0 overflow-hidden rounded-[8px] border border-[var(--border)] cursor-zoom-in"
+                          >
+                            {/* eslint-disable-next-line @next/next/no-img-element */}
+                            <img src={opp.analysis_img} alt="Analyse sauvegardée" className="w-28 h-16 object-cover" />
+                          </button>
+                          <div className="text-[12px] text-[var(--text-secondary)]">
+                            <p className="font-semibold text-[var(--foreground)]">Analyse visuelle sauvegardée</p>
+                            <p className="text-[11.5px] text-[var(--text-muted)]">Clique sur la miniature pour revoir tes tracés en plein écran.</p>
+                          </div>
+                        </div>
+                      )}
+
                       <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
                         <div className="rounded-[10px] border border-[var(--border-subtle)] bg-[var(--sidebar)] p-2.5">
                           <p className="text-[11.5px] text-[var(--text-muted)]">Entrée</p>
@@ -1121,37 +1240,90 @@ export function DashboardApp({ initialData }: { initialData: DashboardData }) {
           {tab === "journal" && journalSubTab === "trades" && (
             <div className="space-y-4">
               {showNewTrade && (
-                <div className="ac-card p-5 space-y-3">
-                  <p className="text-[13px] font-semibold text-[var(--foreground)]">Ajouter un trade manuellement</p>
-                  <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-2.5">
-                    <select value={newTradePair} onChange={(e) => setNewTradePair(e.target.value)} className="h-9 rounded-[8px] border border-[var(--border-control)] bg-[var(--surface)] px-2.5 text-[13px]">
-                      {FOREX_28_PAIRS.map((p) => <option key={p} value={p}>{p}</option>)}
-                    </select>
-                    <select value={newTradeTf} onChange={(e) => setNewTradeTf(e.target.value)} className="h-9 rounded-[8px] border border-[var(--border-control)] bg-[var(--surface)] px-2.5 text-[13px]">
-                      {TIMEFRAMES.map((tf) => <option key={tf} value={tf}>{tf}</option>)}
-                    </select>
-                    <select value={newTradeDir} onChange={(e) => setNewTradeDir(e.target.value as "Achat" | "Vente")} className="h-9 rounded-[8px] border border-[var(--border-control)] bg-[var(--surface)] px-2.5 text-[13px]">
-                      <option value="Achat">Achat</option>
-                      <option value="Vente">Vente</option>
-                    </select>
-                    <select value={newTradeS2} onChange={(e) => setNewTradeS2(e.target.value)} className="h-9 rounded-[8px] border border-[var(--border-control)] bg-[var(--surface)] px-2.5 text-[13px]">
-                      {S2_TYPES.map((s) => <option key={s} value={s}>{s}</option>)}
-                    </select>
-                    <select value={newTradeFound} onChange={(e) => setNewTradeFound(e.target.value)} className="h-9 rounded-[8px] border border-[var(--border-control)] bg-[var(--surface)] px-2.5 text-[13px]">
-                      <option value="Structure détachée">Structure détachée</option>
-                      <option value="Two in One">Two in One</option>
-                    </select>
-                    <select value={newTradeEntryType} onChange={(e) => setNewTradeEntryType(e.target.value as "Cassure directe" | "Pullback")} className="h-9 rounded-[8px] border border-[var(--border-control)] bg-[var(--surface)] px-2.5 text-[13px]">
-                      <option value="Cassure directe">Cassure directe</option>
-                      <option value="Pullback">Pullback</option>
-                    </select>
+                <div className="ac-card p-5 space-y-4">
+                  <div className="flex items-center justify-between">
+                    <p className="text-[14px] font-semibold text-[var(--foreground)]">Nouvelle fiche trade</p>
+                    <button type="button" onClick={() => setShowNewTrade(false)} className="text-[12px] text-[var(--text-muted)] hover:text-[var(--foreground)] cursor-pointer">
+                      Fermer
+                    </button>
                   </div>
-                  <div className="flex justify-end gap-2">
-                    <button type="button" onClick={() => setShowNewTrade(false)} className="btn-surface h-8 px-3 text-[12.5px] cursor-pointer">
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <CustomSelect label="Actif (Paire)" value={newTradePair} options={FOREX_28_PAIRS} onChange={setNewTradePair} />
+                    <CustomSelect label="Unité de temps" value={newTradeTf} options={TIMEFRAMES} onChange={setNewTradeTf} />
+                    <CustomSelect label="Structure 2" value={newTradeS2} options={S2_TYPES} onChange={setNewTradeS2} />
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div>
+                      <label className="block text-[12px] font-medium text-[var(--text-secondary)] mb-1">Sens</label>
+                      <div className="grid grid-cols-2 gap-1 p-1 rounded-[10px] border border-[var(--border)] bg-[var(--sidebar)]">
+                        {(["Achat", "Vente"] as const).map((dir) => (
+                          <button
+                            key={dir}
+                            type="button"
+                            onClick={() => setNewTradeDir(dir)}
+                            className={`h-8 rounded-[8px] text-[12.5px] font-medium transition cursor-pointer ${
+                              newTradeDir === dir
+                                ? dir === "Achat"
+                                  ? "bg-[var(--success-bg)] text-[var(--success)] border border-[var(--success-border)]"
+                                  : "bg-[var(--danger-bg)] text-[var(--danger)] border border-[var(--danger-border)]"
+                                : "text-[var(--text-secondary)] hover:text-[var(--foreground)]"
+                            }`}
+                          >
+                            {dir}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="block text-[12px] font-medium text-[var(--text-secondary)] mb-1">Fondation</label>
+                      <div className="grid grid-cols-2 gap-1 p-1 rounded-[10px] border border-[var(--border)] bg-[var(--sidebar)]">
+                        {(["Structure détachée", "Two in One"] as const).map((f) => (
+                          <button
+                            key={f}
+                            type="button"
+                            onClick={() => setNewTradeFound(f)}
+                            className={`h-8 rounded-[8px] text-[12px] font-medium transition cursor-pointer truncate px-2 ${
+                              newTradeFound === f
+                                ? "bg-[var(--surface)] text-[var(--foreground)] shadow-2xs border border-[var(--border)]"
+                                : "text-[var(--text-secondary)] hover:text-[var(--foreground)]"
+                            }`}
+                          >
+                            {f === "Structure détachée" ? "Détachée" : "Two in One"}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="block text-[12px] font-medium text-[var(--text-secondary)] mb-1">Type d&apos;entrée</label>
+                      <div className="grid grid-cols-2 gap-1 p-1 rounded-[10px] border border-[var(--border)] bg-[var(--sidebar)]">
+                        {(["Cassure directe", "Pullback"] as const).map((et) => (
+                          <button
+                            key={et}
+                            type="button"
+                            onClick={() => setNewTradeEntryType(et)}
+                            className={`h-8 rounded-[8px] text-[12px] font-medium transition cursor-pointer truncate px-2 ${
+                              newTradeEntryType === et
+                                ? "bg-[var(--surface)] text-[var(--foreground)] shadow-2xs border border-[var(--border)]"
+                                : "text-[var(--text-secondary)] hover:text-[var(--foreground)]"
+                            }`}
+                          >
+                            {et}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="flex justify-end gap-2 pt-1">
+                    <button type="button" onClick={() => setShowNewTrade(false)} className="btn-surface h-9 px-3.5 text-[12.5px] cursor-pointer">
                       Annuler
                     </button>
-                    <button type="button" onClick={createManualTrade} disabled={busy === "create-trade"} className="btn-jade h-8 px-3.5 text-[12.5px] font-medium cursor-pointer">
-                      Enregistrer
+                    <button type="button" onClick={createManualTrade} disabled={busy === "create-trade"} className="btn-jade h-9 px-4 text-[12.5px] font-medium cursor-pointer">
+                      Créer la fiche trade
                     </button>
                   </div>
                 </div>
@@ -1202,13 +1374,41 @@ export function DashboardApp({ initialData }: { initialData: DashboardData }) {
                         <div className="px-5 pb-5 pt-4 border-t border-[var(--border-subtle)] space-y-4">
                           <div className="flex flex-wrap items-center gap-2">
                             {trade.status === "En cours" && (
-                              <button
-                                type="button"
-                                onClick={() => patchTrade(trade.id, { is_breakeven: !trade.is_breakeven }, "Statut BE mis à jour.")}
-                                className="h-8 px-3 rounded-[8px] border border-[var(--info-border)] bg-[var(--info-bg)] text-[var(--info)] text-[12px] font-medium cursor-pointer"
-                              >
-                                {trade.is_breakeven ? "Retirer BE" : "Passer à BE"}
-                              </button>
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    sendOrderToMt5({
+                                      tradeId: trade.id,
+                                      pair: trade.pair,
+                                      direction: trade.direction,
+                                      lotSize: trade.lot_size ?? 0.01,
+                                      stopLoss: trade.stop_loss,
+                                      takeProfit: trade.take_profit,
+                                    })
+                                  }
+                                  disabled={busy === `mt5-${trade.id}`}
+                                  className="btn-jade inline-flex items-center gap-1.5 h-8 px-3 text-[12px] font-medium cursor-pointer"
+                                >
+                                  <Send className="size-3.5" />
+                                  {trade.mt5_ticket ? `MT5 #${trade.mt5_ticket}` : "Envoyer sur MT5 (mobile)"}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => copyForMt5Mobile(trade.pair, trade.direction, trade.lot_size, trade.stop_loss, trade.take_profit)}
+                                  className="btn-surface inline-flex items-center gap-1.5 h-8 px-3 text-[12px] font-medium cursor-pointer"
+                                >
+                                  <Copy className="size-3.5" />
+                                  Copier pour MT5
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => patchTrade(trade.id, { is_breakeven: !trade.is_breakeven }, "Statut BE mis à jour.")}
+                                  className="h-8 px-3 rounded-[8px] border border-[var(--info-border)] bg-[var(--info-bg)] text-[var(--info)] text-[12px] font-medium cursor-pointer"
+                                >
+                                  {trade.is_breakeven ? "Retirer BE" : "Passer à BE"}
+                                </button>
+                              </>
                             )}
                             <button
                               type="button"
@@ -1559,6 +1759,39 @@ export function DashboardApp({ initialData }: { initialData: DashboardData }) {
                     placeholder="Note d'analyse avant validation..."
                     className="w-full rounded-[8px] border border-[var(--border-control)] bg-[var(--surface)] px-2.5 py-1.5 text-[12px]"
                   />
+
+                  <div className="space-y-2 pt-2 border-t border-[var(--border-subtle)]">
+                    <input
+                      value={studioNews}
+                      onChange={(e) => setStudioNews(e.target.value)}
+                      placeholder="Annonce économique (ex. Mercredi 14h30 USD)..."
+                      className="w-full h-8 rounded-[8px] border border-[var(--warning-border)] bg-[var(--warning-bg)]/50 px-2.5 text-[12px]"
+                    />
+                    <input
+                      value={studioTvUrl}
+                      onChange={(e) => setStudioTvUrl(e.target.value)}
+                      placeholder="Lien de ton graphique TradingView (pour garder tes tracés)..."
+                      className="w-full h-8 rounded-[8px] border border-[var(--border-control)] bg-[var(--surface)] px-2.5 text-[12px]"
+                    />
+                    <button
+                      type="button"
+                      onClick={() =>
+                        patchOpportunity(
+                          studioOpp.id,
+                          {
+                            analysis_img: studioImg,
+                            tv_chart_url: studioTvUrl,
+                            news_warning: studioNews,
+                            comment: studioNote,
+                          },
+                          "Analyse, capture et annonces sauvegardées sur la fiche."
+                        )
+                      }
+                      className="btn-surface w-full h-8 text-[12px] font-medium cursor-pointer"
+                    >
+                      Sauvegarder mon analyse (sans prendre position)
+                    </button>
+                  </div>
                 </div>
 
                 {/* Checklist 12 points avant validation */}

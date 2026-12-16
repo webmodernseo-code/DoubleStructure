@@ -52,3 +52,9 @@ Schéma complet dans `fondation/strategy/NOTION_SCHEMA.md`.
 - **V1** : Worker Python **MT5** (scan 28 FX toutes les `X` h ≥ `0,5h` sur `M30/H1/H2/H4` + spreads/swaps réels + calendrier éco) + **Alertes Gmail** (briefing dimanche soir + suivi jusqu'à **2 opportunités prises max/semaine**) + **Dashboard Web en ligne (Vercel + Neon)** (Pilote 25 000 €, Pipeline, Journal, Stats).
 - **V2** : Exécution semi-automatique 1-clic vers **MT5 démo**.
 - **V3** : Robot 100 % automatique avec kill-switch matériel (uniquement après 100+ trades validés en démo).
+
+## 6. Reprise urgente — comptes MT5 multiples
+
+Le trader demande plusieurs connexions MT5 gérées depuis le tableau : ajouter/tester des comptes, choisir un compte de référence pour les scans, puis choisir et confirmer un compte cible pour chaque ordre. **Les ordres restent exclusivement manuels** : aucun compte ajouté ou scan ne doit ouvrir une position automatiquement.
+
+Le brief d'implémentation, les garde-fous techniques et l'état d'avancement sont dans [`saas/MT5_MULTI_ACCOUNT_HANDOFF.md`](saas/MT5_MULTI_ACCOUNT_HANDOFF.md). Le prochain agent doit le lire avant de modifier le worker ou l'API d'ordres. Aucun mot de passe MT5 ne doit être recopié dans ce fichier, dans Git ou dans les logs.

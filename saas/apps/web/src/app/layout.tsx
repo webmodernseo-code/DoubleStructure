@@ -1,8 +1,9 @@
 import type { Metadata } from "next";
-import { Inter } from "next/font/google";
+import { Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
 
-const inter = Inter({ subsets: ["latin"], variable: "--font-inter" });
+const geistSans = Geist({ subsets: ["latin"], variable: "--font-geist-sans" });
+const geistMono = Geist_Mono({ subsets: ["latin"], variable: "--font-geist-mono" });
 
 export const metadata: Metadata = {
   title: "Double Structure — Pilote & Journal Swing Forex",
@@ -11,8 +12,11 @@ export const metadata: Metadata = {
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="fr" className={inter.variable}>
-      <body className="bg-gray-50/50 text-gray-900 antialiased font-sans">
+    <html lang="fr" className={`${geistSans.variable} ${geistMono.variable}`}>
+      <body
+        data-client-dashboard=""
+        className="bg-[var(--background)] text-[var(--foreground)] antialiased font-sans"
+      >
         {children}
       </body>
     </html>

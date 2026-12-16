@@ -107,12 +107,12 @@ export function OpportunityChart({
     });
 
     const series = chart.addCandlestickSeries({
-      upColor: "#059669",
-      downColor: "#dc2626",
-      borderUpColor: "#059669",
-      borderDownColor: "#dc2626",
-      wickUpColor: "#059669",
-      wickDownColor: "#dc2626",
+      upColor: "#007F5F",
+      downColor: "#DC4545",
+      borderUpColor: "#007F5F",
+      borderDownColor: "#DC4545",
+      wickUpColor: "#007F5F",
+      wickDownColor: "#DC4545",
       priceFormat: { type: "price", precision, minMove },
     });
 
@@ -185,9 +185,9 @@ export function OpportunityChart({
   }, [pair, direction, entryPrice, stopLoss, takeProfit, ema100, candles, hasRealCandles]);
 
   return (
-    <div className="rounded-lg border border-gray-200 bg-white overflow-hidden">
-      <div className="flex items-center justify-between px-3 py-1.5 border-b border-gray-100 bg-gray-50/50 text-xs text-gray-500">
-        <span className="font-medium text-gray-700">Graphique {pair}</span>
+    <div className="rounded-[12px] border border-[var(--border)] bg-[var(--surface)] overflow-hidden">
+      <div className="flex items-center justify-between px-3.5 py-2 border-b border-[var(--border-subtle)] bg-[var(--sidebar)] text-xs text-[var(--text-muted)]">
+        <span className="font-medium text-[var(--foreground)]">Graphique {pair}</span>
         <span>{hasRealCandles ? "Flux MT5 synchronisé" : "Aperçu niveaux · En attente du flux MT5"}</span>
       </div>
       <div ref={containerRef} className="w-full" />

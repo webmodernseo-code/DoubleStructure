@@ -1,0 +1,321 @@
+//@version=6
+indicator("Double Structure — Assistant & Scanner 28 Paires", shorttitle="DS Assistant", overlay=true, max_lines_count=60, max_labels_count=60)
+
+// =============================================================================
+// PARAMÈTRES
+// =============================================================================
+grpCore   = "1. Stratégie Double Structure"
+emaLen    = input.int(100, "Période EMA", minval=10, group=grpCore)
+showEma   = input.bool(true, "Afficher l'EMA 100", group=grpCore)
+showPiv   = input.bool(true, "Afficher les pivots Dow (repères SL)", group=grpCore)
+pivLen    = input.int(5, "Sensibilité pivots Dow", minval=2, maxval=20, group=grpCore)
+showRound = input.bool(true, "Afficher les chiffres ronds majeurs", group=grpCore)
+showSess  = input.bool(false, "Surligner les heures hors session (21h–8h Paris)", group=grpCore)
+
+grpScan   = "2. Scanner 28 Paires Forex"
+showScan  = input.bool(true, "Afficher le tableau Scanner", group=grpScan)
+onlyOpps  = input.bool(true, "Afficher uniquement les opportunités (Construction / Surveillance)", group=grpScan)
+brokerPfx = input.string("OANDA:", "Préfixe courtier TradingView (ex: OANDA:, FX:, PEPPERSTONE:)", group=grpScan)
+scanTf    = input.timeframe("", "Unité de temps du scanner (vide = UT du graphique)", group=grpScan)
+s2Len     = input.int(35, "Fenêtre Structure 2 (bougies de consolidation)", minval=15, maxval=120, group=grpScan)
+s1Look    = input.int(80, "Fenêtre Structure 1 (tendance préalable)", minval=30, maxval=250, group=grpScan)
+
+grpPanel  = "3. Panneau Checklist"
+showPanel = input.bool(true, "Afficher la checklist Double Structure", group=grpPanel)
+
+// =============================================================================
+// INDICATEURS SUR LE GRAPHIQUE ACTIF
+// =============================================================================
+ema100 = ta.ema(close, emaLen)
+atr14  = ta.atr(14)
+
+// Vérification UT : M30 à H4 autorisées, M30 / H1 / H2 prioritaires
+tfSec       = timeframe.in_seconds(timeframe.period)
+isValidTf   = tfSec >= 1800 and tfSec <= 14400
+isPreferred = tfSec >= 1800 and tfSec <= 7200
+
+// Vérification Horaire (Lundi–Vendredi, 8h00 à 21h00 exclu, Europe/Paris) et Mois de Mars
+hParis   = hour(time, "Europe/Paris")
+dowParis = dayofweek(time, "Europe/Paris")
+mParis   = month(time, "Europe/Paris")
+
+isWeekday = dowParis != dayofweek.saturday and dowParis != dayofweek.sunday
+isSession = isWeekday and hParis >= 8 and hParis < 21
+isMarch   = mParis == 3
+
+// Tracé EMA 100 sobre
+emaColor = close >= ema100 ? color.new(#0F766E, 10) : color.new(#B91C1C, 10)
+plot(showEma ? ema100 : na, "EMA 100", color=emaColor, linewidth=2)
+
+// Surlignage optionnel hors session
+bgcolor(showSess and not isSession ? color.new(#64748B, 93) : na, title="Hors session 21h–8h Paris")
+
+// Pivots Dow discrets (aide au repérage Structure 1 et placement SL)
+ph = ta.pivothigh(high, pivLen, pivLen)
+pl = ta.pivotlow(low, pivLen, pivLen)
+plotshape(showPiv and not na(ph), title="Sommet Dow", style=shape.triangledown, location=location.abovebar, offset=-pivLen, color=color.new(#94A3B8, 35), size=size.tiny)
+plotshape(showPiv and not na(pl), title="Creux Dow", style=shape.triangleup, location=location.belowbar, offset=-pivLen, color=color.new(#94A3B8, 35), size=size.tiny)
+
+// Chiffres ronds majeurs (adaptés JPY vs autres paires)
+var line roundUpLine  = na
+var line roundMidLine = na
+var line roundDnLine  = na
+var label roundUpLbl  = na
+var label roundMidLbl = na
+var label roundDnLbl  = na
+
+if showRound and barstate.islast
+    step = syminfo.mintick * 10000 >= 1.0 ? 0.50 : 0.0050
+    baseRound = math.round(close / step) * step
+    rMid = baseRound
+    rUp  = baseRound + step
+    rDn  = baseRound - step
+
+    line.delete(roundUpLine)
+    line.delete(roundMidLine)
+    line.delete(roundDnLine)
+    label.delete(roundUpLbl)
+    label.delete(roundMidLbl)
+    label.delete(roundDnLbl)
+
+    roundCol = color.new(#94A3B8, 55)
+    roundUpLine  := line.new(bar_index - 80, rUp,  bar_index + 15, rUp,  color=roundCol, style=line.style_dotted, width=1)
+    roundMidLine := line.new(bar_index - 80, rMid, bar_index + 15, rMid, color=color.new(#DC2626, 55), style=line.style_dashed, width=1)
+    roundDnLine  := line.new(bar_index - 80, rDn,  bar_index + 15, rDn,  color=roundCol, style=line.style_dotted, width=1)
+
+    roundUpLbl  := label.new(bar_index + 15, rUp,  str.tostring(rUp, format.mintick),  style=label.style_none, textcolor=color.new(#64748B, 20), size=size.tiny)
+    roundMidLbl := label.new(bar_index + 15, rMid, str.tostring(rMid, format.mintick), style=label.style_none, textcolor=color.new(#DC2626, 20), size=size.tiny)
+    roundDnLbl  := label.new(bar_index + 15, rDn,  str.tostring(rDn, format.mintick),  style=label.style_none, textcolor=color.new(#64748B, 20), size=size.tiny)
+
+// =============================================================================
+// MOTEUR DE DÉTECTION DOUBLE STRUCTURE (UTILISÉ PAR LE GRAPHIQUE ET LE SCANNER)
+// Retourne un code d'état :
+//   2  = SURVEILLANCE ACHAT (S1 baisse -> S2 conso + EMA plate -> prix au-dessus/proche cassure haute)
+//  -2  = SURVEILLANCE VENTE (S1 hausse -> S2 conso + EMA plate -> prix en-dessous/proche cassure basse)
+//   1  = CONSTRUCTION ACHAT (S1 baisse -> début essoufflement / rapprochement EMA 100)
+//  -1  = CONSTRUCTION VENTE (S1 hausse -> début essoufflement / rapprochement EMA 100)
+//   0  = NEUTRE
+// =============================================================================
+f_detectDS() =>
+    _ema    = ta.ema(close, emaLen)
+    _atr    = ta.atr(14)
+    _safeAtr = math.max(_atr, syminfo.mintick * 10)
+
+    // 1) Structure 1 : tendance préalable avant la fenêtre S2
+    // On vérifie où se situait le prix par rapport à l'EMA 100 dans la fenêtre précédente
+    s1Start = s2Len
+    s1BarsBelow = 0
+    s1BarsAbove = 0
+    s1CheckLen  = math.min(s1Look, 60)
+    for i = 0 to s1CheckLen - 1
+        idx = s1Start + i
+        if close[idx] < _ema[idx]
+            s1BarsBelow += 1
+        else
+            s1BarsAbove += 1
+
+    hadDowntrend = s1BarsBelow >= math.round(s1CheckLen * 0.70)
+    hadUptrend   = s1BarsAbove >= math.round(s1CheckLen * 0.70)
+
+    // 2) Structure 2 : consolidation & aplatissement de l'EMA 100
+    s2High = ta.highest(high, s2Len)
+    s2Low  = ta.lowest(low, s2Len)
+    s2Range = s2High - s2Low
+    s1Range = ta.highest(high, s1Look + s2Len) - ta.lowest(low, s1Look + s2Len)
+
+    // Pente de l'EMA 100 normalisée par l'ATR (faible pente = EMA plate dans S2)
+    emaSlopeNorm = math.abs(_ema - _ema[15]) / _safeAtr
+    emaFlattening = emaSlopeNorm < 1.8
+
+    // La Structure 2 est une pause/compression relative à Structure 1
+    isCompressed = s1Range > 0 and (s2Range / s1Range) <= 0.60 and (s2Range / s1Range) >= 0.14
+
+    // Proximité de la cassure de la zone S2 + alignement EMA 100
+    distToTop = s2High > s2Low ? (s2High - close) / (s2High - s2Low) : 1.0
+    distToBot = s2High > s2Low ? (close - s2Low) / (s2High - s2Low) : 1.0
+
+    // Distance potentielle au TP (début Structure 1) vs taille S2 (filtre grossier R:R)
+    tpLong  = ta.highest(high, s1Look + s2Len)
+    tpShort = ta.lowest(low, s1Look + s2Len)
+    potRRLong  = s2Range > 0 ? (tpLong - close) / math.max(close - s2Low, _safeAtr) : 0.0
+    potRRShort = s2Range > 0 ? (close - tpShort) / math.max(s2High - close, _safeAtr) : 0.0
+
+    int status = 0
+    float estRR = 0.0
+
+    if hadDowntrend and isCompressed
+        if close >= _ema and distToTop <= 0.28 and emaFlattening and potRRLong >= 2.0
+            status := 2
+            estRR  := potRRLong
+        else if close >= s2Low + s2Range * 0.45 and emaFlattening
+            status := 1
+            estRR  := potRRLong
+    else if hadUptrend and isCompressed
+        if close <= _ema and distToBot <= 0.28 and emaFlattening and potRRShort >= 2.0
+            status := -2
+            estRR  := potRRShort
+        else if close <= s2High - s2Range * 0.45 and emaFlattening
+            status := -1
+            estRR  := potRRShort
+
+    [status, estRR, close >= _ema ? 1 : -1]
+
+[curStatus, curRR, curEmaSide] = f_detectDS()
+
+// Alertes sur le graphique actif
+bullBreakAlert = curStatus == 2 and isValidTf and isSession and not isMarch and ta.crossover(close, ta.highest(high[1], s2Len))
+bearBreakAlert = curStatus == -2 and isValidTf and isSession and not isMarch and ta.crossunder(close, ta.lowest(low[1], s2Len))
+
+alertcondition(bullBreakAlert, title="DS — Cassure Achat potentielle", message="Double Structure : clôture au-dessus de S2 + EMA 100 sur {{ticker}} ({{interval}}). Vérifier la checklist.")
+alertcondition(bearBreakAlert, title="DS — Cassure Vente potentielle", message="Double Structure : clôture sous S2 + EMA 100 sur {{ticker}} ({{interval}}). Vérifier la checklist.")
+
+// =============================================================================
+// PANNEAU CHECKLIST (BAS GAUCHE — SOBRE & LISIBLE)
+// =============================================================================
+var table chkTbl = table.new(position.bottom_right, 2, 7, bgcolor=color.new(#0F172A, 8), border_color=color.new(#334155, 40), border_width=1, frame_color=color.new(#334155, 30), frame_width=1)
+
+if showPanel and barstate.islast
+    cBgHdr  = color.new(#1E293B, 0)
+    cTxt    = color.new(#F8FAFC, 0)
+    cMuted  = color.new(#94A3B8, 0)
+    cOk     = color.new(#10B981, 0)
+    cWarn   = color.new(#F59E0B, 0)
+    cErr    = color.new(#EF4444, 0)
+
+    table.cell(chkTbl, 0, 0, "Double Structure · Checklist", text_color=cTxt, bgcolor=cBgHdr, text_size=size.small, text_halign=text.align_left)
+    table.cell(chkTbl, 1, 0, syminfo.ticker + " · " + timeframe.period, text_color=cMuted, bgcolor=cBgHdr, text_size=size.small, text_halign=text.align_right)
+
+    // 1. Temporalité
+    tfTxt = isPreferred ? "PRIORITAIRE" : isValidTf ? "AUTORISÉE (H3/H4)" : "HORS PLAGE"
+    tfCol = isPreferred ? cOk : isValidTf ? cWarn : cErr
+    table.cell(chkTbl, 0, 1, "Unité de temps (M30 · H1 · H2)", text_color=cMuted, text_size=size.tiny, text_halign=text.align_left)
+    table.cell(chkTbl, 1, 1, tfTxt, text_color=tfCol, text_size=size.tiny, text_halign=text.align_right)
+
+    // 2. Session & Mois
+    sessTxt = isMarch ? "MARS (EXCLU)" : (isSession ? "8h–21h OK" : "HORS SESSION")
+    sessCol = isMarch ? cErr : (isSession ? cOk : cWarn)
+    table.cell(chkTbl, 0, 2, "Horaire Paris / Calendrier", text_color=cMuted, text_size=size.tiny, text_halign=text.align_left)
+    table.cell(chkTbl, 1, 2, sessTxt, text_color=sessCol, text_size=size.tiny, text_halign=text.align_right)
+
+    // 3. EMA 100
+    emaTxt = close >= ema100 ? "ACHAT (> EMA 100)" : "VENTE (< EMA 100)"
+    emaCol = close >= ema100 ? cOk : cErr
+    table.cell(chkTbl, 0, 3, "Filtre EMA 100", text_color=cMuted, text_size=size.tiny, text_halign=text.align_left)
+    table.cell(chkTbl, 1, 3, emaTxt, text_color=emaCol, text_size=size.tiny, text_halign=text.align_right)
+
+    // 4. État détecté sur ce graphique
+    stTxt = curStatus == 2 ? "SURVEILLANCE ACHAT" : curStatus == -2 ? "SURVEILLANCE VENTE" : curStatus == 1 ? "CONSTRUCTION ACHAT" : curStatus == -1 ? "CONSTRUCTION VENTE" : "AUCUN SETUP"
+    stCol = math.abs(curStatus) == 2 ? cOk : math.abs(curStatus) == 1 ? cWarn : cMuted
+    table.cell(chkTbl, 0, 4, "Phase détectée", text_color=cMuted, text_size=size.tiny, text_halign=text.align_left)
+    table.cell(chkTbl, 1, 4, stTxt, text_color=stCol, text_size=size.tiny, text_halign=text.align_right)
+
+    // 5. Ratio estimé
+    rrTxt = curRR > 0 ? str.tostring(curRR, "#.##") + " R" : "—"
+    rrCol = curRR >= 2.5 ? cOk : curRR > 0 ? cWarn : cMuted
+    table.cell(chkTbl, 0, 5, "Ratio estimé (min 2.5)", text_color=cMuted, text_size=size.tiny, text_halign=text.align_left)
+    table.cell(chkTbl, 1, 5, rrTxt, text_color=rrCol, text_size=size.tiny, text_halign=text.align_right)
+
+    // 6. Rappel règles clés
+    table.cell(chkTbl, 0, 6, "SL derrière EMA 100 · Pas de MTF", text_color=cMuted, text_size=size.tiny, text_halign=text.align_left)
+    table.cell(chkTbl, 1, 6, "Lot calculé · News OK", text_color=cMuted, text_size=size.tiny, text_halign=text.align_right)
+
+// =============================================================================
+// SCANNER 28 PAIRES FOREX (HAUT DROITE)
+// =============================================================================
+effTf = scanTf == "" ? timeframe.period : scanTf
+
+[s01, r01, _] = request.security(brokerPfx + "EURUSD", effTf, f_detectDS(), lookahead=barmerge.lookahead_off, ignore_invalid_symbol=true)
+[s02, r02, _] = request.security(brokerPfx + "GBPUSD", effTf, f_detectDS(), lookahead=barmerge.lookahead_off, ignore_invalid_symbol=true)
+[s03, r03, _] = request.security(brokerPfx + "AUDUSD", effTf, f_detectDS(), lookahead=barmerge.lookahead_off, ignore_invalid_symbol=true)
+[s04, r04, _] = request.security(brokerPfx + "NZDUSD", effTf, f_detectDS(), lookahead=barmerge.lookahead_off, ignore_invalid_symbol=true)
+[s05, r05, _] = request.security(brokerPfx + "USDCAD", effTf, f_detectDS(), lookahead=barmerge.lookahead_off, ignore_invalid_symbol=true)
+[s06, r06, _] = request.security(brokerPfx + "USDCHF", effTf, f_detectDS(), lookahead=barmerge.lookahead_off, ignore_invalid_symbol=true)
+[s07, r07, _] = request.security(brokerPfx + "USDJPY", effTf, f_detectDS(), lookahead=barmerge.lookahead_off, ignore_invalid_symbol=true)
+
+[s08, r08, _] = request.security(brokerPfx + "EURGBP", effTf, f_detectDS(), lookahead=barmerge.lookahead_off, ignore_invalid_symbol=true)
+[s09, r09, _] = request.security(brokerPfx + "EURJPY", effTf, f_detectDS(), lookahead=barmerge.lookahead_off, ignore_invalid_symbol=true)
+[s10, r10, _] = request.security(brokerPfx + "EURCHF", effTf, f_detectDS(), lookahead=barmerge.lookahead_off, ignore_invalid_symbol=true)
+[s11, r11, _] = request.security(brokerPfx + "EURCAD", effTf, f_detectDS(), lookahead=barmerge.lookahead_off, ignore_invalid_symbol=true)
+[s12, r12, _] = request.security(brokerPfx + "EURAUD", effTf, f_detectDS(), lookahead=barmerge.lookahead_off, ignore_invalid_symbol=true)
+[s13, r13, _] = request.security(brokerPfx + "EURNZD", effTf, f_detectDS(), lookahead=barmerge.lookahead_off, ignore_invalid_symbol=true)
+
+[s14, r14, _] = request.security(brokerPfx + "GBPJPY", effTf, f_detectDS(), lookahead=barmerge.lookahead_off, ignore_invalid_symbol=true)
+[s15, r15, _] = request.security(brokerPfx + "GBPCHF", effTf, f_detectDS(), lookahead=barmerge.lookahead_off, ignore_invalid_symbol=true)
+[s16, r16, _] = request.security(brokerPfx + "GBPCAD", effTf, f_detectDS(), lookahead=barmerge.lookahead_off, ignore_invalid_symbol=true)
+[s17, r17, _] = request.security(brokerPfx + "GBPAUD", effTf, f_detectDS(), lookahead=barmerge.lookahead_off, ignore_invalid_symbol=true)
+[s18, r18, _] = request.security(brokerPfx + "GBPNZD", effTf, f_detectDS(), lookahead=barmerge.lookahead_off, ignore_invalid_symbol=true)
+
+[s19, r19, _] = request.security(brokerPfx + "AUDJPY", effTf, f_detectDS(), lookahead=barmerge.lookahead_off, ignore_invalid_symbol=true)
+[s20, r20, _] = request.security(brokerPfx + "AUDCHF", effTf, f_detectDS(), lookahead=barmerge.lookahead_off, ignore_invalid_symbol=true)
+[s21, r21, _] = request.security(brokerPfx + "AUDCAD", effTf, f_detectDS(), lookahead=barmerge.lookahead_off, ignore_invalid_symbol=true)
+[s22, r22, _] = request.security(brokerPfx + "AUDNZD", effTf, f_detectDS(), lookahead=barmerge.lookahead_off, ignore_invalid_symbol=true)
+
+[s23, r23, _] = request.security(brokerPfx + "NZDJPY", effTf, f_detectDS(), lookahead=barmerge.lookahead_off, ignore_invalid_symbol=true)
+[s24, r24, _] = request.security(brokerPfx + "NZDCHF", effTf, f_detectDS(), lookahead=barmerge.lookahead_off, ignore_invalid_symbol=true)
+[s25, r25, _] = request.security(brokerPfx + "NZDCAD", effTf, f_detectDS(), lookahead=barmerge.lookahead_off, ignore_invalid_symbol=true)
+
+[s26, r26, _] = request.security(brokerPfx + "CADJPY", effTf, f_detectDS(), lookahead=barmerge.lookahead_off, ignore_invalid_symbol=true)
+[s27, r27, _] = request.security(brokerPfx + "CADCHF", effTf, f_detectDS(), lookahead=barmerge.lookahead_off, ignore_invalid_symbol=true)
+[s28, r28, _] = request.security(brokerPfx + "CHFJPY", effTf, f_detectDS(), lookahead=barmerge.lookahead_off, ignore_invalid_symbol=true)
+
+var table scanTbl = table.new(position.top_right, 3, 30, bgcolor=color.new(#0F172A, 8), border_color=color.new(#334155, 40), border_width=1, frame_color=color.new(#334155, 30), frame_width=1)
+
+if showScan and barstate.islast
+    table.clear(scanTbl, 0, 0, 2, 29)
+
+    pairs    = array.from("EUR/USD","GBP/USD","AUD/USD","NZD/USD","USD/CAD","USD/CHF","USD/JPY","EUR/GBP","EUR/JPY","EUR/CHF","EUR/CAD","EUR/AUD","EUR/NZD","GBP/JPY","GBP/CHF","GBP/CAD","GBP/AUD","GBP/NZD","AUD/JPY","AUD/CHF","AUD/CAD","AUD/NZD","NZD/JPY","NZD/CHF","NZD/CAD","CAD/JPY","CAD/CHF","CHF/JPY")
+    statuses = array.from(nz(s01),nz(s02),nz(s03),nz(s04),nz(s05),nz(s06),nz(s07),nz(s08),nz(s09),nz(s10),nz(s11),nz(s12),nz(s13),nz(s14),nz(s15),nz(s16),nz(s17),nz(s18),nz(s19),nz(s20),nz(s21),nz(s22),nz(s23),nz(s24),nz(s25),nz(s26),nz(s27),nz(s28))
+    rrs      = array.from(nz(r01),nz(r02),nz(r03),nz(r04),nz(r05),nz(r06),nz(r07),nz(r08),nz(r09),nz(r10),nz(r11),nz(r12),nz(r13),nz(r14),nz(r15),nz(r16),nz(r17),nz(r18),nz(r19),nz(r20),nz(r21),nz(r22),nz(r23),nz(r24),nz(r25),nz(r26),nz(r27),nz(r28))
+
+    cBgHdr = color.new(#1E293B, 0)
+    cTxt   = color.new(#F8FAFC, 0)
+    cMuted = color.new(#94A3B8, 0)
+    cBuy   = color.new(#10B981, 0)
+    cSell  = color.new(#EF4444, 0)
+    cWarn  = color.new(#F59E0B, 0)
+
+    table.cell(scanTbl, 0, 0, "Scanner 28 FX (" + effTf + ")", text_color=cTxt, bgcolor=cBgHdr, text_size=size.tiny, text_halign=text.align_left)
+    table.cell(scanTbl, 1, 0, "Phase", text_color=cMuted, bgcolor=cBgHdr, text_size=size.tiny, text_halign=text.align_center)
+    table.cell(scanTbl, 2, 0, "R:R est.", text_color=cMuted, bgcolor=cBgHdr, text_size=size.tiny, text_halign=text.align_right)
+
+    int row = 1
+    // Passe 1 : afficher d'abord les SURVEILLANCE (prioritaires)
+    for i = 0 to 27
+        st = array.get(statuses, i)
+        if math.abs(st) == 2
+            p  = array.get(pairs, i)
+            rr = array.get(rrs, i)
+            lbl = st == 2 ? "SURV. ACHAT" : "SURV. VENTE"
+            col = st == 2 ? cBuy : cSell
+            table.cell(scanTbl, 0, row, p, text_color=cTxt, text_size=size.tiny, text_halign=text.align_left)
+            table.cell(scanTbl, 1, row, lbl, text_color=col, text_size=size.tiny, text_halign=text.align_center)
+            table.cell(scanTbl, 2, row, rr > 0 ? str.tostring(rr, "#.#") + "R" : "—", text_color=rr >= 2.5 ? cBuy : cWarn, text_size=size.tiny, text_halign=text.align_right)
+            row += 1
+
+    // Passe 2 : afficher les CONSTRUCTION
+    for i = 0 to 27
+        st = array.get(statuses, i)
+        if math.abs(st) == 1
+            p  = array.get(pairs, i)
+            rr = array.get(rrs, i)
+            lbl = st == 1 ? "CONST. ACHAT" : "CONST. VENTE"
+            table.cell(scanTbl, 0, row, p, text_color=cTxt, text_size=size.tiny, text_halign=text.align_left)
+            table.cell(scanTbl, 1, row, lbl, text_color=cWarn, text_size=size.tiny, text_halign=text.align_center)
+            table.cell(scanTbl, 2, row, rr > 0 ? str.tostring(rr, "#.#") + "R" : "—", text_color=cMuted, text_size=size.tiny, text_halign=text.align_right)
+            row += 1
+
+    // Passe 3 : neutres seulement si onlyOpps est décoché
+    if not onlyOpps
+        for i = 0 to 27
+            st = array.get(statuses, i)
+            if st == 0
+                p = array.get(pairs, i)
+                table.cell(scanTbl, 0, row, p, text_color=cMuted, text_size=size.tiny, text_halign=text.align_left)
+                table.cell(scanTbl, 1, row, "Neutre", text_color=cMuted, text_size=size.tiny, text_halign=text.align_center)
+                table.cell(scanTbl, 2, row, "—", text_color=cMuted, text_size=size.tiny, text_halign=text.align_right)
+                row += 1
+
+    if row == 1
+        table.cell(scanTbl, 0, 1, "Aucune opportunité détectée", text_color=cMuted, text_size=size.tiny, text_halign=text.align_left)
+        table.cell(scanTbl, 1, 1, "sur " + effTf, text_color=cMuted, text_size=size.tiny, text_halign=text.align_center)
+        table.cell(scanTbl, 2, 1, "Tester H1/H4", text_color=cMuted, text_size=size.tiny, text_halign=text.align_right)

@@ -1,25 +1,23 @@
-# Double Structure — Système de Swing Trading Forex (Notion + TradingView Basique + IA)
+# Double Structure — Fondation + SaaS (MT5 · Notion · TradingView Basique · IA)
 
-Dépôt complet et portable pour piloter la stratégie **Double Structure** (Swing Trading Forex, compte démo **25 000 €**, temporalités **M30 / H1 / H2** prioritaires jusqu'à **H4**) avec **TradingView Basique (Gratuit)**, **Notion** et **n'importe quel agent IA**.
+Monorepo complet réunissant les **2 piliers** du système de Swing Trading Forex **Double Structure** (compte démo **25 000 €** sur **MT5**, temporalités **`M30 / H1 / H2`** prioritaires jusqu'à **`H4`**) :
+
+1. **`fondation/`** — La méthode complète, le schéma Notion, l'indicateur Pine Script v6 (optimisé pour **TradingView Basique**) et les prompts IA.
+2. **`saas/`** — L'architecture du **SaaS Double Structure (MT5 + Alertes Telegram + Dashboard Web)** pour automatiser le scan, les alertes, le journal et le Money/Drawdown Management (V1 → V2 Semi-auto 1-clic → V3 Robot auto).
 
 ---
 
-## Architecture du dépôt
+## Structure du dépôt
 
-| Fichier | Rôle |
+| Dossier / Fichier | Rôle |
 | --- | --- |
-| [`AGENTS.md`](AGENTS.md) | Manuel universel pour tout agent IA (contexte, contraintes TradingView gratuit, IDs Notion, format de réponse attendu). |
-| [`strategy/DOUBLE_STRUCTURE_RULES.md`](strategy/DOUBLE_STRUCTURE_RULES.md) | Règles complètes de la stratégie Double Structure + liste exhaustive de tout ce qu'il faut éviter. |
-| [`strategy/MONEY_MANAGEMENT.md`](strategy/MONEY_MANAGEMENT.md) | Money Management 25 000 €, Drawdown Management, Profit Management, calcul de lot et calcul du ratio R:R. |
-| [`strategy/NOTION_SCHEMA.md`](strategy/NOTION_SCHEMA.md) | Structure exacte de l'espace Notion (`Double Structure`, `Pipeline des opportunités`, `DOUBLE STRUCTURE`, `Actifs`). |
-| [`tradingview/double_structure_assistant.pine`](tradingview/double_structure_assistant.pine) | Indicateur & Scanner 28 paires Forex tout-en-un (Pine Script v6), conçu pour tenir dans **1 seul slot** sur TradingView Basique. |
-| [`tradingview/TRADINGVIEW_BASIC_GUIDE.md`](tradingview/TRADINGVIEW_BASIC_GUIDE.md) | Guide d'installation et d'utilisation optimisé pour le plan **TradingView Gratuit (2 indicateurs max)**. |
-| [`prompts/WEEKLY_SCAN_PROMPT.md`](prompts/WEEKLY_SCAN_PROMPT.md) | Prompt prêt à copier-coller dans n'importe quel agent IA pour lancer le scan hebdomadaire et remplir le pipeline Notion. |
-| [`prompts/LOG_TRADE_PROMPT.md`](prompts/LOG_TRADE_PROMPT.md) | Prompt prêt à copier-coller pour enregistrer un trade dans Notion et recalculer le Drawdown / Profit Management. |
-
----
-
-## Démarrage rapide (avec n'importe quel agent IA)
-1. Donne accès à ce dépôt (ou copie `AGENTS.md`) à ton agent IA.
-2. Si l'agent a accès à **Notion (MCP)** et au **navigateur (TradingView)**, utilise les prompts dans [`prompts/`](prompts/).
-3. Sur **TradingView Basique**, installe [`tradingview/double_structure_assistant.pine`](tradingview/double_structure_assistant.pine) dans le Pine Editor (1 seul slot d'indicateur utilisé : il contient déjà l'EMA 100, les pivots Dow, les chiffres ronds, la checklist et le scanner 28 paires).
+| [`AGENTS.md`](AGENTS.md) | Manuel universel pour tout agent IA (Antigravity, Claude, ChatGPT, Cursor, Gemini, Codex). |
+| [`fondation/strategy/DOUBLE_STRUCTURE_RULES.md`](fondation/strategy/DOUBLE_STRUCTURE_RULES.md) | Règles complètes Double Structure + liste exhaustive des interdits. |
+| [`fondation/strategy/MONEY_MANAGEMENT.md`](fondation/strategy/MONEY_MANAGEMENT.md) | Money Management 25 000 €, Drawdown Management, Profit Management, calcul de lot & ratio. |
+| [`fondation/strategy/NOTION_SCHEMA.md`](fondation/strategy/NOTION_SCHEMA.md) | Identifiants et colonnes exactes des bases Notion (`Pipeline`, `DOUBLE STRUCTURE`, `Actifs`). |
+| [`fondation/tradingview/double_structure_assistant.pine`](fondation/tradingview/double_structure_assistant.pine) | Indicateur & Scanner 28 FX tout-en-un (Pine Script v6, 1 seul slot TradingView Basique). |
+| [`fondation/tradingview/TRADINGVIEW_BASIC_GUIDE.md`](fondation/tradingview/TRADINGVIEW_BASIC_GUIDE.md) | Guide d'utilisation optimisé pour TradingView Gratuit (2 indicateurs max). |
+| [`fondation/prompts/`](fondation/prompts/) | Prompts prêts à copier-coller (`WEEKLY_SCAN_PROMPT.md`, `LOG_TRADE_PROMPT.md`). |
+| [`fondation/scans/`](fondation/scans/) | Archives des scans hebdomadaires. |
+| [`saas/ARCHITECTURE.md`](saas/ARCHITECTURE.md) | Spécification complète du SaaS MT5 (V1 Alertes + Journal → V2 Semi-auto → V3 Robot auto). |
+| [`saas/README.md`](saas/README.md) | Présentation rapide du SaaS et démarrage V1. |

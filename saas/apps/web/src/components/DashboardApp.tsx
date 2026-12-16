@@ -12,6 +12,7 @@ import {
   Clock,
   Layers,
   Mail,
+  Menu,
   PauseCircle,
   PlayCircle,
   Plus,
@@ -23,6 +24,7 @@ import {
   Trash2,
   TrendingDown,
   TrendingUp,
+  X,
 } from "lucide-react";
 import { OpportunityChart, type CandlePoint } from "./OpportunityChart";
 import { CHECKLIST_12_ITEMS, FOREX_28_PAIRS, S2_TYPES, TIMEFRAMES } from "@/lib/constants";
@@ -87,6 +89,7 @@ function formatEur(val: number): string {
 export function DashboardApp({ initialData }: { initialData: DashboardData }) {
   const [data, setData] = useState<DashboardData>(initialData);
   const [tab, setTab] = useState<TabKey>("pilote");
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [phaseFilter, setPhaseFilter] = useState<string>("Actives");
   const [expandedTradeId, setExpandedTradeId] = useState<number | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -312,129 +315,224 @@ export function DashboardApp({ initialData }: { initialData: DashboardData }) {
 
   const { settings, risk } = data;
 
-  return (
-    <div className="min-h-screen bg-gray-50/50">
-      {/* Top Navigation */}
-      <header className="sticky top-0 z-20 bg-white/90 backdrop-blur border-b border-gray-200">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 py-3 flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2.5">
-              <div className="w-8 h-8 rounded-lg bg-gray-900 text-white flex items-center justify-center">
-                <Layers className="w-4 h-4" />
-              </div>
-              <div>
-                <h1 className="text-sm font-bold text-gray-900 leading-tight">Double Structure</h1>
-                <p className="text-xs text-gray-500">
-                  {settings.account_name} · {formatEur(risk.initialCapital)} · M30 / H1 / H2
-                </p>
-              </div>
-            </div>
+  const activeOppCount = data.opportunities.filter(
+    (o) => o.phase === "Surveillance" || o.phase === "Construction"
+  ).length;
 
-            <button
-              onClick={refresh}
-              disabled={busy === "refresh"}
-              className="md:hidden inline-flex items-center justify-center w-9 h-9 rounded-lg border border-gray-200 bg-white text-gray-600 hover:bg-gray-50"
-              aria-label="Actualiser"
-            >
-              <RefreshCw className={`w-4 h-4 ${busy === "refresh" ? "animate-spin" : ""}`} />
-            </button>
+  const navItems: { key: TabKey; label: string; icon: typeof Activity; badge?: number }[] = [
+    { key: "pilote", label: "Tableau de bord", icon: Activity },
+    { key: "pipeline", label: "Pipeline", icon: Target, badge: activeOppCount },
+    { key: "journal", label: "Journal", icon: BookOpen, badge: data.trades.length },
+    { key: "stats", label: "Statistiques", icon: BarChart3 },
+    { key: "settings", label: "Paramètres", icon: Settings },
+  ];
+
+  const tabMeta: Record<TabKey, { title: string; subtitle: string }> = {
+    pilote: {
+      title: "Tableau de bord",
+      subtitle: `${settings.account_name} · Capital de départ ${formatEur(risk.initialCapital)} · Priorité M30 / H1 / H2`,
+    },
+    pipeline: {
+      title: "Pipeline des opportunités",
+      subtitle: `Scan MT5 toutes les ${settings.scan_interval_hours} h (8h–21h Paris) · Lot calculé sur palier ${risk.currentRiskPct} %`,
+    },
+    journal: {
+      title: "Journal Double Structure",
+      subtitle: "Checklist 12 points, gestion Break-Even et saisie rapide du ratio R",
+    },
+    stats: {
+      title: "Statistiques",
+      subtitle: "Récolte de données automatique par actif, unité de temps, structure et horaire",
+    },
+    settings: {
+      title: "Paramètres & Alertes",
+      subtitle: `Capital dynamique, fréquence de scan et notifications Resend (${settings.alert_email})`,
+    },
+  };
+
+  const SidebarContent = (
+    <div className="flex flex-col h-full">
+      {/* Brand */}
+      <div className="h-14 px-4 flex items-center justify-between border-b border-gray-200">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <div className="w-8 h-8 rounded-lg bg-gray-900 text-white flex items-center justify-center shrink-0">
+            <Layers className="w-4 h-4" />
           </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            {/* Weekly Quota Quick Selector (1 / 2 / 3) */}
-            <div className="inline-flex items-center rounded-lg border border-gray-200 bg-gray-50 p-0.5 text-xs">
-              <span className="px-2 text-gray-500">Objectif semaine</span>
-              {[1, 2, 3].map((q) => (
-                <button
-                  key={q}
-                  onClick={() => updateSettings({ weekly_quota: q }, `Objectif hebdomadaire réglé sur ${q} opportunité${q > 1 ? "s" : ""}.`)}
-                  className={`px-2.5 py-1 rounded-md font-medium transition ${
-                    settings.weekly_quota === q
-                      ? "bg-white text-gray-900 shadow-2xs border border-gray-200"
-                      : "text-gray-600 hover:text-gray-900"
-                  }`}
-                >
-                  {q}
-                </button>
-              ))}
-            </div>
-
-            {/* Pause until Sunday toggle */}
-            <button
-              onClick={() =>
-                updateSettings(
-                  { paused_until_sunday: !settings.paused_until_sunday },
-                  !settings.paused_until_sunday
-                    ? "Alertes mises en pause jusqu'au prochain dimanche."
-                    : "Suivi des opportunités réactivé."
-                )
-              }
-              className={`inline-flex items-center gap-1.5 h-8 px-3 rounded-lg border text-xs font-medium transition ${
-                settings.paused_until_sunday
-                  ? "bg-amber-50 border-amber-200 text-amber-800"
-                  : "bg-white border-gray-200 text-gray-700 hover:bg-gray-50"
-              }`}
-            >
-              {settings.paused_until_sunday ? (
-                <>
-                  <PlayCircle className="w-3.5 h-3.5" />
-                  Reprendre
-                </>
-              ) : (
-                <>
-                  <PauseCircle className="w-3.5 h-3.5" />
-                  Stop jusqu&apos;à dimanche
-                </>
-              )}
-            </button>
-
-            {/* Send Sunday Briefing via Resend */}
-            <button
-              onClick={() => sendAlertEmail("sunday_briefing")}
-              disabled={busy === "mail-briefing"}
-              className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-gray-900 text-white text-xs font-medium hover:bg-gray-800 disabled:opacity-50"
-            >
-              <Mail className="w-3.5 h-3.5" />
-              {busy === "mail-briefing" ? "Envoi..." : "Briefing email"}
-            </button>
-
-            <button
-              onClick={refresh}
-              disabled={busy === "refresh"}
-              className="hidden md:inline-flex items-center justify-center w-8 h-8 rounded-lg border border-gray-200 bg-white text-gray-600 hover:bg-gray-50"
-              aria-label="Actualiser"
-            >
-              <RefreshCw className={`w-3.5 h-3.5 ${busy === "refresh" ? "animate-spin" : ""}`} />
-            </button>
+          <div className="min-w-0">
+            <p className="text-sm font-bold text-gray-900 truncate leading-tight">Double Structure</p>
+            <p className="text-xs text-gray-500 truncate">{settings.account_name} · {formatEur(risk.initialCapital)}</p>
           </div>
         </div>
+        <button
+          onClick={() => setMobileMenuOpen(false)}
+          className="lg:hidden p-1.5 rounded-lg text-gray-500 hover:bg-gray-100"
+          aria-label="Fermer le menu"
+        >
+          <X className="w-4 h-4" />
+        </button>
+      </div>
 
-        {/* Sub-navigation Tabs */}
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 flex gap-1 overflow-x-auto border-t border-gray-100">
-          {[
-            { key: "pilote", label: "Pilote", icon: Activity },
-            { key: "pipeline", label: `Pipeline (${data.opportunities.filter((o) => o.phase === "Surveillance" || o.phase === "Construction").length})`, icon: Target },
-            { key: "journal", label: `Journal (${data.trades.length})`, icon: BookOpen },
-            { key: "stats", label: "Statistiques", icon: BarChart3 },
-            { key: "settings", label: "Paramètres", icon: Settings },
-          ].map(({ key, label, icon: Icon }) => (
+      {/* Navigation Links */}
+      <nav className="flex-1 p-3 space-y-1 overflow-y-auto">
+        {navItems.map(({ key, label, icon: Icon, badge }) => {
+          const active = tab === key;
+          return (
             <button
               key={key}
-              onClick={() => setTab(key as TabKey)}
-              className={`inline-flex items-center gap-1.5 px-3 py-2.5 text-xs font-medium border-b-2 whitespace-nowrap transition ${
-                tab === key
-                  ? "border-gray-900 text-gray-900"
-                  : "border-transparent text-gray-500 hover:text-gray-800"
+              onClick={() => {
+                setTab(key);
+                setMobileMenuOpen(false);
+              }}
+              className={`w-full flex items-center justify-between px-3 py-2.5 rounded-lg text-xs font-medium transition ${
+                active
+                  ? "bg-gray-900 text-white shadow-2xs"
+                  : "text-gray-600 hover:bg-gray-100 hover:text-gray-900"
               }`}
             >
-              <Icon className="w-3.5 h-3.5" />
-              {label}
+              <span className="flex items-center gap-2.5">
+                <Icon className="w-4 h-4 shrink-0" />
+                {label}
+              </span>
+              {badge !== undefined && (
+                <span
+                  className={`px-1.5 py-0.5 rounded-md text-[11px] font-semibold ${
+                    active ? "bg-white/15 text-white" : "bg-gray-100 text-gray-600"
+                  }`}
+                >
+                  {badge}
+                </span>
+              )}
             </button>
-          ))}
-        </div>
-      </header>
+          );
+        })}
+      </nav>
 
-      <main className="max-w-6xl mx-auto px-4 sm:px-6 py-6 space-y-6">
+      {/* Bottom Controls: Quota + Pause + Briefing */}
+      <div className="p-3 border-t border-gray-200 space-y-3 bg-gray-50/50">
+        <div className="rounded-lg border border-gray-200 bg-white p-3 space-y-2">
+          <div className="flex items-center justify-between text-xs">
+            <span className="text-gray-500">Quota semaine</span>
+            <span className="font-bold text-gray-900">{risk.weeklyTakenCount} / {risk.weeklyQuota}</span>
+          </div>
+          <div className="grid grid-cols-3 gap-1">
+            {[1, 2, 3].map((q) => (
+              <button
+                key={q}
+                onClick={() => updateSettings({ weekly_quota: q }, `Objectif hebdomadaire réglé sur ${q} opportunité${q > 1 ? "s" : ""}.`)}
+                className={`h-7 rounded-md text-xs font-medium border transition ${
+                  settings.weekly_quota === q
+                    ? "bg-gray-900 text-white border-gray-900"
+                    : "bg-white text-gray-600 border-gray-200 hover:bg-gray-50"
+                }`}
+              >
+                Max {q}
+              </button>
+            ))}
+          </div>
+          <div className="pt-1.5 border-t border-gray-100 flex items-center justify-between text-xs text-gray-500">
+            <span>Palier actif</span>
+            <span className="font-semibold text-gray-900">{risk.currentRiskPct} % ({formatEur(risk.currentRiskAmount)})</span>
+          </div>
+        </div>
+
+        <button
+          onClick={() =>
+            updateSettings(
+              { paused_until_sunday: !settings.paused_until_sunday },
+              !settings.paused_until_sunday
+                ? "Alertes mises en pause jusqu'au prochain dimanche."
+                : "Suivi des opportunités réactivé."
+            )
+          }
+          className={`w-full inline-flex items-center justify-center gap-1.5 h-9 px-3 rounded-lg border text-xs font-medium transition ${
+            settings.paused_until_sunday
+              ? "bg-amber-50 border-amber-200 text-amber-800"
+              : "bg-white border-gray-200 text-gray-700 hover:bg-gray-50"
+          }`}
+        >
+          {settings.paused_until_sunday ? (
+            <>
+              <PlayCircle className="w-3.5 h-3.5" />
+              Reprendre les alertes
+            </>
+          ) : (
+            <>
+              <PauseCircle className="w-3.5 h-3.5" />
+              Stop jusqu&apos;à dimanche
+            </>
+          )}
+        </button>
+
+        <button
+          onClick={() => sendAlertEmail("sunday_briefing")}
+          disabled={busy === "mail-briefing"}
+          className="w-full inline-flex items-center justify-center gap-1.5 h-9 px-3 rounded-lg bg-gray-900 text-white text-xs font-medium hover:bg-gray-800 disabled:opacity-50"
+        >
+          <Mail className="w-3.5 h-3.5" />
+          {busy === "mail-briefing" ? "Envoi..." : "Envoyer briefing email"}
+        </button>
+      </div>
+    </div>
+  );
+
+  return (
+    <div className="min-h-screen bg-gray-50/50 flex">
+      {/* Desktop Left Sidebar */}
+      <aside className="hidden lg:flex lg:flex-col lg:w-64 lg:fixed lg:inset-y-0 lg:left-0 bg-white border-r border-gray-200 z-30">
+        {SidebarContent}
+      </aside>
+
+      {/* Mobile Drawer Sidebar */}
+      {mobileMenuOpen && (
+        <div className="fixed inset-0 z-40 lg:hidden flex">
+          <div className="fixed inset-0 bg-gray-900/30" onClick={() => setMobileMenuOpen(false)} />
+          <aside className="relative w-72 max-w-[85vw] bg-white h-full border-r border-gray-200 z-50">
+            {SidebarContent}
+          </aside>
+        </div>
+      )}
+
+      {/* Main Content Area */}
+      <div className="flex-1 min-w-0 lg:pl-64 flex flex-col">
+        {/* Clean Top Header Bar */}
+        <header className="sticky top-0 z-20 h-14 bg-white/90 backdrop-blur border-b border-gray-200 px-4 sm:px-6 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <button
+              onClick={() => setMobileMenuOpen(true)}
+              className="lg:hidden inline-flex items-center justify-center w-9 h-9 rounded-lg border border-gray-200 bg-white text-gray-700 hover:bg-gray-50 shrink-0"
+              aria-label="Ouvrir le menu"
+            >
+              <Menu className="w-4 h-4" />
+            </button>
+            <div className="min-w-0">
+              <h1 className="text-sm font-bold text-gray-900 truncate">{tabMeta[tab].title}</h1>
+              <p className="text-xs text-gray-500 truncate hidden sm:block">{tabMeta[tab].subtitle}</p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <span
+              className={`hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border text-xs font-medium ${
+                risk.canTakeNewTrade
+                  ? "bg-emerald-50 border-emerald-200 text-emerald-700"
+                  : "bg-amber-50 border-amber-200 text-amber-800"
+              }`}
+            >
+              <span className={`w-1.5 h-1.5 rounded-full ${risk.canTakeNewTrade ? "bg-emerald-600" : "bg-amber-600"}`} />
+              {risk.canTakeNewTrade ? `Suivi actif (${risk.weeklyTakenCount}/${risk.weeklyQuota})` : "En pause / Quota atteint"}
+            </span>
+            <button
+              onClick={refresh}
+              disabled={busy === "refresh"}
+              className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg border border-gray-200 bg-white text-xs font-medium text-gray-700 hover:bg-gray-50"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${busy === "refresh" ? "animate-spin" : ""}`} />
+              <span className="hidden sm:inline">Actualiser</span>
+            </button>
+          </div>
+        </header>
+
+        <main className="max-w-6xl w-full mx-auto px-4 sm:px-6 py-6 space-y-6">
         {/* Toast feedback */}
         {toast && (
           <div
@@ -1282,7 +1380,8 @@ export function DashboardApp({ initialData }: { initialData: DashboardData }) {
             </div>
           </div>
         )}
-      </main>
+        </main>
+      </div>
     </div>
   );
 }

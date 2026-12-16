@@ -27,6 +27,9 @@ SCANNER_API_KEY = os.getenv("SCANNER_API_KEY", "ds-mt5-secret-change-me")
 SYMBOL_SUFFIX = os.getenv("MT5_SYMBOL_SUFFIX", "")
 EXPECTED_MT5_SERVER = os.getenv("MT5_EXPECTED_SERVER", "MetaQuotes-Demo")
 EXPECTED_MT5_LOGIN = os.getenv("MT5_EXPECTED_LOGIN", "").strip()
+MT5_PASSWORD = os.getenv("MT5_PASSWORD", "")
+MT5_TERMINAL_PATH = os.getenv("MT5_TERMINAL_PATH", "").strip()
+MT5_ORDERS_ENABLED = os.getenv("MT5_ORDERS_ENABLED", "false").strip().lower() in {"1", "true", "yes"}
 DEFAULT_INTERVAL_HOURS = max(0.5, float(os.getenv("SCAN_INTERVAL_HOURS", "1.0")))
 PARIS_TZ = pytz.timezone("Europe/Paris")
 _CONFIG_CACHE = None
@@ -58,10 +61,49 @@ def validate_worker_connection():
         raise RuntimeError("SAAS_API_URL doit utiliser HTTPS (HTTP est permis uniquement en local).")
     if not endpoint.hostname:
         raise RuntimeError("SAAS_API_URL invalide")
+    if not EXPECTED_MT5_LOGIN.isdigit():
+        raise RuntimeError("MT5_EXPECTED_LOGIN doit être le numéro du compte démo.")
+    if not MT5_PASSWORD:
+        raise RuntimeError("MT5_PASSWORD manquant : ajoute le mot de passe du compte démo comme secret Coolify.")
     if not SCANNER_API_KEY or SCANNER_API_KEY in {
         "ds-mt5-secret-change-me", "change-this-secret-token", "generate-a-long-random-secret"
     }:
         raise RuntimeError("SCANNER_API_KEY manquante ou valeur exemple non remplacée")
+
+
+def initialize_mt5():
+    if mt5 is None:
+        raise RuntimeError("Le package MetaTrader5 n'est pas installé dans l'environnement du worker.")
+    args = {"timeout": 90000}
+    if MT5_TERMINAL_PATH:
+        args["path"] = MT5_TERMINAL_PATH
+    args.update({
+        "login": int(EXPECTED_MT5_LOGIN),
+        "password": MT5_PASSWORD,
+        "server": EXPECTED_MT5_SERVER,
+        "portable": True,
+    })
+    return mt5.initialize(**args)
+
+
+def verify_worker_dependencies():
+    validate_worker_connection()
+    response = requests.get(
+        f"{SAAS_API_URL}/api/scanner/config",
+        headers={"x-scanner-key": SCANNER_API_KEY}, timeout=15,
+    )
+    if response.status_code == 401:
+        raise RuntimeError("La clé SCANNER_API_KEY ne correspond pas à celle de Coolify (HTTP 401).")
+    response.raise_for_status()
+    if not initialize_mt5():
+        raise RuntimeError(f"Impossible de se connecter à MT5 : {mt5.last_error()}")
+    try:
+        account = mt5.account_info()
+        if not is_expected_demo_account(account):
+            raise RuntimeError("MT5 ne présente pas le compte démo attendu.")
+        print(f"MT5 connecté : compte démo {account.login} sur {account.server} (ordres actifs : {MT5_ORDERS_ENABLED})")
+    finally:
+        mt5.shutdown()
 
 
 def is_valid_paris_window(now_paris: datetime) -> bool:
@@ -236,7 +278,7 @@ def run_scan_once(force: bool = False):
         print(f"[{now_paris.strftime('%H:%M')}] Hors fenêtre 8h–21h Paris — scan ignoré.")
         return
 
-    if not mt5.initialize():
+    if not initialize_mt5():
         raise RuntimeError(f"Impossible de se connecter à MetaTrader 5 : {mt5.last_error()}")
 
     detected = []
@@ -299,7 +341,7 @@ def run_scan_once(force: bool = False):
 
 def process_mt5_order_queue():
     """Exécute sur le compte démo MT5 les ordres envoyés depuis le SaaS (apparaissent instantanément sur MT5 mobile)."""
-    if mt5 is None:
+    if mt5 is None or not MT5_ORDERS_ENABLED:
         return
     try:
         resp = requests.get(
@@ -316,7 +358,7 @@ def process_mt5_order_queue():
     except Exception:
         return
 
-    if not mt5.initialize():
+    if not initialize_mt5():
         return
 
     try:
@@ -437,8 +479,9 @@ def process_mt5_order_queue():
 
 
 if __name__ == "__main__":
-    validate_worker_connection()
+    verify_worker_dependencies()
     print(f"Worker MT5 Double Structure démarré (intervalle : {DEFAULT_INTERVAL_HOURS}h -> {SAAS_API_URL})")
+    print(f"Exécution des ordres MT5 : {'ACTIVÉE' if MT5_ORDERS_ENABLED else 'DÉSACTIVÉE (mode scan uniquement)'}")
     last_scan_ts = 0.0
     while True:
         try:

@@ -1,35 +1,40 @@
-# Worker Python MT5 - Double Structure Scanner
+# Worker MT5 — Double Structure
 
-## Etat actuel
+Le worker tourne dans un conteneur séparé du site SaaS. Il utilise le terminal MT5 officiel sous Wine et le module Python officiel MetaTrader5. C'est un montage expérimental sous Linux : le démarrage du conteneur et la connexion réelle au serveur MetaQuotes-Demo doivent être confirmés dans les logs Coolify avant de considérer le pont opérationnel.
 
-Le SaaS est heberge sur le VPS via Coolify, mais ce worker n'est pas encore deploye sur ce VPS. Le paquet Python officiel `MetaTrader5` exige un terminal MT5 sous Windows. Le worker documente ici fonctionne donc sur Windows, avec le terminal MetaTrader 5 ouvert et connecte au compte demo autorise. L'essai Ubuntu/Wine reste experimental et ne constitue pas une installation operationnelle.
+## Déploiement dans Coolify
 
-Le pipeline et le journal en production demarrent vides. Les analyses automatiques et l'envoi d'ordres vers MT5 ne sont pas fonctionnels tant que le certificat TLS public n'est pas valide et qu'un worker compatible n'est pas en fonctionnement.
+Dans le projet Coolify connecté au dépôt GitHub `webmodernseo-code/DoubleStructure`, ajoute une ressource **Docker Compose** pointant sur `saas/services/mt5-scanner/compose.yaml`, branche `main`. Le contexte de build remonte à la racine du dépôt. Le worker n'expose aucun port public.
 
-## Installation Windows
+Définis les variables suivantes dans les variables du worker. Les trois secrets doivent être marqués comme secrets dans Coolify :
 
-```powershell
-cd "C:\Projet web\Double structure\saas\services\mt5-scanner"
-python -m venv .venv
-.\.venv\Scripts\Activate.ps1
-pip install -r requirements.txt
-copy .env.example .env
-```
+| Variable | Valeur |
+| --- | --- |
+| `SCANNER_API_KEY` | La même clé secrète que celle de l'application web |
+| `MT5_EXPECTED_LOGIN` | Le numéro du compte démo autorisé |
+| `MT5_PASSWORD` | Le mot de passe de trading du compte démo |
+| `MT5_EXPECTED_SERVER` | `MetaQuotes-Demo` |
+| `SAAS_API_URL` | `https://doublestructure.webmodernseo.co` |
+| `MT5_ORDERS_ENABLED` | Forcé à `false` par Compose |
 
-Dans `.env`, renseigner :
-- `SAAS_API_URL=https://doublestructure.webmodernseo.co`
-- `SCANNER_API_KEY` : la meme cle que la variable de production Coolify
-- `MT5_EXPECTED_LOGIN` : le numero du compte demo autorise
-- `MT5_EXPECTED_SERVER=MetaQuotes-Demo`
+Le premier build télécharge Python 3.13 et l'installateur officiel MT5 depuis leurs sources officielles. Il peut prendre plusieurs minutes. Les logs attendus après démarrage sont `MT5 connecté : compte démo … sur MetaQuotes-Demo` puis `Worker MT5 Double Structure démarré`.
 
-Ne jamais mettre le mot de passe MT5 dans ce fichier. Le worker doit lire le terminal MT5 deja ouvert sur le compte demo. Il refuse tout compte qui ne correspond pas au serveur et au login configures.
+## Ce que fait le worker
 
-## Lancement
+- Vérifie l'accès HTTPS au SaaS et sa clé secrète avant de démarrer.
+- Se connecte au compte démo attendu et refuse un autre compte ou serveur.
+- Scanne les 28 paires Forex configurées sur M30, H1, H2 puis H4, au plus une fois par intervalle (minimum 30 minutes), dans les horaires définis par la méthode.
+- Envoie le statut du scan et les opportunités détectées au tableau.
+- Limite son conteneur à 1 vCPU et 1,4 Go de mémoire. Il ne publie aucun port et n'envoie aucun ordre.
 
-1. Verifier que le compte demo est bien connecte dans MT5.
-2. S'assurer que le domaine repond avec un certificat HTTPS public valide.
-3. Lancer `python scanner.py`.
+## Sécurité et limites
 
-Le worker scanne les 28 paires Forex sur M30, H1, H2 et H4 dans la fenetre autorisee. Il envoie les analyses au SaaS et traite la file MT5 uniquement apres confirmation manuelle dans le tableau et si les garde-fous acceptent l'ordre. Cela ne fonctionne pas depuis MT5 mobile seul : le terminal MT5 et le worker doivent rester connectes sur Windows ou sur un hote Windows compatible.
+`MT5_ORDERS_ENABLED` reste `false` : le bouton d'envoi d'ordre ne peut donc pas exécuter de transaction. Ne l'active pas avant des essais séparés et une validation explicite. Pour tout premier essai, le worker est en lecture seule.
 
-Le worker refuse HTTP sauf pour `localhost`. Ne pas desactiver la verification TLS pour contourner un certificat invalide.
+Le scanner produit des pré-analyses techniques. Le calendrier économique n'est pas branché et la confirmation de la structure, de la cassure et du contexte reste manuelle. Une analyse affichée ne constitue pas un signal garanti.
+
+Ne mets jamais le mot de passe MT5, la clé scanner ou la chaîne Neon dans le dépôt, un fichier `.env` suivi par Git, une capture d'écran ou un journal. Si le mot de passe partagé précédemment est encore actif, remplace-le avant de le saisir dans Coolify.
+
+## Développement local Windows
+
+Le module MetaTrader5 officiel est conçu pour Windows. Sous Windows, installe les dépendances avec `pip install -r requirements.txt`, puis définis les mêmes variables dans un gestionnaire de secrets local avant de lancer `python scanner.py`. N'enregistre pas les secrets dans Git.

@@ -684,7 +684,12 @@ export function DashboardApp({ initialData }: { initialData: DashboardData }) {
 
       {mobileMenuOpen && (
         <div className="fixed inset-0 z-40 lg:hidden flex">
-          <div className="fixed inset-0 bg-black/30" onClick={() => setMobileMenuOpen(false)} />
+          <button
+            type="button"
+            aria-label="Fermer le menu"
+            className="fixed inset-0 bg-black/30"
+            onClick={() => setMobileMenuOpen(false)}
+          />
           <aside className="relative w-64 max-w-[85vw] h-full border-r border-[var(--border)] bg-[var(--sidebar)] z-50">
             {renderSidebar(true)}
           </aside>
@@ -818,7 +823,7 @@ export function DashboardApp({ initialData }: { initialData: DashboardData }) {
           </div>
         </header>
 
-        <main className="flex-1 w-full max-w-[1200px] mx-auto px-4 sm:px-7 py-6 space-y-6">
+        <main className="flex-1 w-full max-w-[1200px] mx-auto px-4 sm:px-7 py-6 pb-24 lg:pb-6 space-y-6">
           <header className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-3">
             <div>
               <h1 className="text-[var(--foreground)]">{tabMeta[tab].title}</h1>
@@ -1701,6 +1706,42 @@ export function DashboardApp({ initialData }: { initialData: DashboardData }) {
           )}
         </main>
       </div>
+
+      <nav
+        aria-label="Navigation principale mobile"
+        className="fixed inset-x-0 bottom-0 z-30 border-t border-[var(--border)] bg-[var(--sidebar)] px-2 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] lg:hidden"
+      >
+        <ul className="mx-auto flex max-w-lg items-center justify-around gap-1">
+          {navItems.map((item) => {
+            const Icon = item.icon;
+            const isActive = tab === item.key;
+            return (
+              <li key={item.key} className="min-w-0 flex-1">
+                <button
+                  type="button"
+                  aria-current={isActive ? "page" : undefined}
+                  onClick={() => setTab(item.key)}
+                  className={`relative flex min-h-14 w-full flex-col items-center justify-center gap-1 rounded-xl px-1 text-[11px] font-medium transition-colors ${
+                    isActive
+                      ? "bg-[var(--surface-selected)] text-[var(--foreground)]"
+                      : "text-[var(--text-secondary)] hover:bg-[var(--surface-hover)]"
+                  }`}
+                >
+                  <span className="relative">
+                    <Icon className="size-5" strokeWidth={isActive ? 2 : 1.7} />
+                    {item.badge !== undefined && (
+                      <span className="absolute -right-3 -top-2 min-w-4 rounded-full bg-[var(--brand-soft)] px-1 text-center text-[10px] leading-4 text-[var(--brand-text)]">
+                        {item.badge}
+                      </span>
+                    )}
+                  </span>
+                  <span className="truncate">{item.label}</span>
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      </nav>
 
       {/* Studio d'analyse plein écran (En consultation — ne disparaît pas tant que tu ne valides pas) */}
       {studioOpp && (

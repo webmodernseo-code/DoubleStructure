@@ -4,12 +4,17 @@ import { computeRiskSummary, estimateLotSize, type AccountSettings, type TradeRo
 import { buildOpportunityEmailHtml, sendResendEmail } from "@/lib/email";
 
 export async function POST(req: NextRequest) {
+  // Browser requests are protected by the dashboard session middleware;
+  // machine requests must carry the scanner secret.
+  const scannerKey = req.headers.get("x-scanner-key");
+  if (scannerKey && (!process.env.SCANNER_API_KEY || scannerKey !== process.env.SCANNER_API_KEY)) {
+    return NextResponse.json({ error: "Non autorisé" }, { status: 401 });
+  }
   try {
     const body = await req.json();
     const sql = getSql();
 
     // Optional scanner auth when coming from MT5 Python worker
-    const scannerKey = req.headers.get("x-scanner-key");
     const isFromScanner = Boolean(scannerKey && process.env.SCANNER_API_KEY && scannerKey === process.env.SCANNER_API_KEY);
 
     const items = Array.isArray(body.opportunities) ? body.opportunities : [body];

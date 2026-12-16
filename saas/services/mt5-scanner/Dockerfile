@@ -1,0 +1,51 @@
+FROM ubuntu:24.04
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    HOME=/home/worker \
+    WINEPREFIX=/home/worker/.wine \
+    WINEDEBUG=-all \
+    PYTHON_VERSION=3.13.17 \
+    PYTHONUNBUFFERED=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1
+
+RUN dpkg --add-architecture i386 \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends \
+       ca-certificates curl python3 python3-pip wine wine32 xvfb xauth \
+       fonts-liberation cabextract \
+    && rm -rf /var/lib/apt/lists/* \
+    && useradd --create-home --uid 10001 --shell /usr/sbin/nologin worker \
+    && mkdir -p /opt/mt5-wheels /opt/worker \
+    && chown -R worker:worker /home/worker /opt/mt5-wheels /opt/worker
+
+WORKDIR /opt/worker
+COPY saas/services/mt5-scanner/requirements.txt ./requirements.txt
+RUN python3 -m pip download --only-binary=:all: \
+      --platform win_amd64 --python-version 3.13 --implementation cp --abi cp313 \
+      --dest /opt/mt5-wheels -r requirements.txt
+
+USER worker
+
+RUN set -eux; \
+    mkdir -p "$WINEPREFIX"; \
+    curl --fail --location --retry 3 \
+      "https://www.python.org/ftp/python/${PYTHON_VERSION}/python-${PYTHON_VERSION}-amd64.exe" \
+      --output /tmp/python-installer.exe; \
+    curl --fail --location --retry 3 \
+      "https://download.mql5.com/cdn/web/metaquotes.software.corp/mt5/mt5setup.exe" \
+      --output /tmp/mt5setup.exe; \
+    xvfb-run -a wineboot --init; \
+    echo '5da012101ba2e17113a9a1cd901e9ce1441086f2b7ecb5de06ec94163899a190  /tmp/python-installer.exe' | sha256sum --check -; \
+    xvfb-run -a wine /tmp/python-installer.exe /quiet InstallAllUsers=0 PrependPath=0 Include_launcher=0 Include_test=0 TargetDir='C:\Python313'; \
+    xvfb-run -a wine /tmp/mt5setup.exe /auto /path:'C:\Program Files\MetaTrader 5'; \
+    test -f "$WINEPREFIX/drive_c/Python313/python.exe"; \
+    test -f "$WINEPREFIX/drive_c/Program Files/MetaTrader 5/terminal64.exe"; \
+    xvfb-run -a wine 'C:\Python313\python.exe' -m pip install --no-index --find-links 'Z:\opt\mt5-wheels' -r 'Z:\opt\worker\requirements.txt'; \
+    rm -f /tmp/python-installer.exe /tmp/mt5setup.exe; \
+    wineboot --shutdown
+
+COPY --chown=worker:worker saas/services/mt5-scanner/scanner.py ./scanner.py
+COPY --chown=worker:worker saas/services/mt5-scanner/entrypoint.sh ./entrypoint.sh
+RUN chmod 0555 ./entrypoint.sh
+
+ENTRYPOINT ["/opt/worker/entrypoint.sh"]

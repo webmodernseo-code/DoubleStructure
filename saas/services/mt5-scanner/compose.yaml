@@ -1,0 +1,27 @@
+services:
+  mt5-scanner:
+    build:
+      context: ../../..
+      dockerfile: saas/services/mt5-scanner/Dockerfile
+    restart: unless-stopped
+    init: true
+    environment:
+      SAAS_API_URL: ${SAAS_API_URL:-https://doublestructure.webmodernseo.co}
+      SCANNER_API_KEY: ${SCANNER_API_KEY:?Set the same secret as the SaaS web app}
+      MT5_EXPECTED_SERVER: ${MT5_EXPECTED_SERVER:-MetaQuotes-Demo}
+      MT5_EXPECTED_LOGIN: ${MT5_EXPECTED_LOGIN:?Set the demo MT5 login}
+      MT5_PASSWORD: ${MT5_PASSWORD:?Set the demo MT5 password as a secret}
+      MT5_ORDERS_ENABLED: "false"
+      SCAN_INTERVAL_HOURS: ${SCAN_INTERVAL_HOURS:-1}
+      MT5_SYMBOL_SUFFIX: ${MT5_SYMBOL_SUFFIX:-}
+    healthcheck:
+      test: ["CMD-SHELL", "kill -0 $(cat /tmp/worker.pid)"]
+      interval: 60s
+      timeout: 5s
+      retries: 3
+      start_period: 5m
+    mem_limit: 1400m
+    cpus: 1.0
+    pids_limit: 256
+    security_opt:
+      - no-new-privileges:true

@@ -1,0 +1,6 @@
+MetaTrader5>=5.0.45
+pandas>=2.2.0
+numpy>=1.26.0
+requests>=2.32.0
+python-dotenv>=1.0.1
+pytz>=2024.1

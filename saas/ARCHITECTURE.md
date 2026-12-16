@@ -1,16 +1,21 @@
-# Architecture — SaaS Double Structure (MT5 + Alertes + Journal Automatique)
+# Architecture — SaaS Double Structure (MT5 + Gmail + Journal Automatique)
 
-Vision produit : **un SaaS simple, rapide et épuré qui fait exactement tout ce qui est en place dans Notion + TradingView — en automatique** — pour que le trader n'ait plus qu'à valider à l'œil et prendre position sur **MetaTrader 5 (MT5)**.
+Vision produit : **un SaaS en ligne (Vercel + Neon) simple, épuré et discipliné qui applique exactement tout ce qui est en place dans Notion — en automatique** — avec suivi hebdomadaire guidé par **Gmail** jusqu'à la prise de **2 opportunités concrètes maximum par semaine** sur **MetaTrader 5 (MT5)**.
 
 ---
 
-## 1. Principe directeur (Simple & Progressif)
+## 1. Principe directeur (Simple, En ligne & Anti-Overtrading)
 
 | Version | Objectif | Niveau d'automatisation |
 | :--- | :--- | :--- |
-| **V1 (Priorité)** | **Scanner 28 FX + Alertes + Pilote 25 000 € + Pipeline & Journal Web** | Le SaaS analyse, filtre, calcule le lot/ratio et envoie l'alerte ; **le trader exécute sur MT5**. |
+| **V1 (En cours)** | **Scanner MT5 (toutes les X h, X ≥ 0,5h) + Alertes Gmail + Pilote 25 000 € + Suivi max 2 trades/semaine + Journal Web en ligne** | Le SaaS analyse, envoie le briefing du dimanche soir par Gmail, suit les setups jusqu'à validation de **2 trades/semaine max**, puis bascule en focus Trade Management. Le trader exécute sur MT5 et clique « J'ai pris ce trade ». |
 | **V2 (Semi-auto)** | **Exécution 1-clic vers MT5 + suivi Trade Management** | Le trader valide l'alerte en 1 clic → le SaaS envoie l'ordre (SL/TP/Lot) sur MT5 démo et journalise tout automatiquement. |
 | **V3 (Robot auto)** | **Exécution 100 % automatique avec garde-fous stricts** | Activé uniquement après 100+ trades validés en démo et backtest robuste (kill-switch matériel `2 % / 4 % / 12 % / −50 %`). |
+
+### Règle cœur V1 : Quota hebdomadaire de 2 opportunités concrètes
+- **Dimanche soir** : email **Gmail** de briefing avec les meilleures opportunités concrètes de la semaine (`M30 / H1 / H2` prioritaires, max `H4`) + calendrier économique majeur.
+- **Lundi → Vendredi (`8h–21h` Paris, toutes les `X` heures avec `X ≥ 0,5h`)** : le SaaS suit les setups actifs et envoie des alertes **Gmail** ciblées jusqu'à ce que le trader ait **validé et pris 2 positions dans la semaine (`2/2`)**.
+- **Une fois `2/2` atteint** : arrêt automatique des alertes de nouvelles opportunités jusqu'au dimanche soir suivant — le SaaS passe en **mode Focus Trade Management** sur les positions ouvertes.
 
 ---
 
@@ -37,12 +42,12 @@ saas/
 │
 └── services/
     ├── mt5-scanner/           # Worker Python (MetaTrader5 + pandas)
-    │   ├── Flux 28 FX         # Lecture M30, H1, H2 (prioritaires) + H4 toutes les 30 min (8h–21h Paris)
+    │   ├── Flux 28 FX         # Lecture M30, H1, H2 (prioritaires) + H4 toutes les X heures (X ≥ 0,5h, 8h–21h Paris)
     │   ├── Moteur DS          # Détection Structure 1 (Dow), Structure 2, EMA 100, Ratio ≥ 2,5
     │   ├── Filtre News        # Calendrier économique (NFP, CPI, PPI, FOMC, BCE, BoE, BoJ, chômage)
     │   └── Calculateur Lot    # Calcul exact du lot MT5 selon le SL en pips et le palier Drawdown actif
     │
-    ├── alerts/                # Notifications Telegram / Email / Web Push
+    ├── alerts/                # Notifications Gmail (SMTP App Password) — Briefing dimanche + suivi jusqu'à 2 trades/semaine
     │   └── Format fiche       # Paire, UT, Sens, Condition, Entrée, SL, TP, Ratio, Lot conseillé, News
     │
     └── execution-bot/         # (V2/V3) Exécution MT5 sécurisée + Trade Management + Kill-Switch
@@ -52,7 +57,7 @@ saas/
 - **Frontend & API** : **Next.js** (TypeScript, Tailwind CSS) déployé sur **Vercel**.
 - **Base de données** : **PostgreSQL (Neon)** — stocke `accounts`, `opportunities` (Pipeline), `trades` (Journal), `alerts`, `risk_state` (palier Drawdown / sommet Profit mensuel).
 - **Worker MT5 (Python)** : tourne localement sur le PC Windows à côté de MT5 (ou sur un petit VPS Windows MT5) et pousse les opportunités + prix + statut du compte vers l'API du SaaS.
-- **Alertes** : **Bot Telegram** (gratuit, instantané sur téléphone et PC, zéro limite).
+- **Alertes** : **Gmail (SMTP + Mot de passe d'application)** — 100 % gratuit, natif sur mobile et desktop, zéro application tierce.
 
 ---
 
@@ -64,9 +69,10 @@ saas/
 
 ---
 
-## 5. Exemple d'alerte Telegram V1 (ce que tu reçois sur ton téléphone)
+## 5. Exemple d'email Gmail V1 (alerte opportunité)
 
-> **DOUBLE STRUCTURE · SURVEILLANCE VENTE**
+> **Objet** : `[DS · VENTE] USD/CAD M30 — Ratio 2.60 R · Lot 0.52 (Quota semaine : 0/2)`
+>
 > **Paire** : `USD/CAD` · **UT** : `M30` *(Prioritaire)* · **Fondation** : Structure détachée
 > **Condition** : Clôture franche M30 **< `1.4390`** (sous zone `1.4400–1.4408` + EMA 100 `1.4408`)
 > **Niveaux** : Entrée `1.4390` · SL `1.4458` (`68 pips`) · TP `1.4235` · **Ratio : `2.60 R`**

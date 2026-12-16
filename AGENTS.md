@@ -49,6 +49,6 @@ Schéma complet dans `fondation/strategy/NOTION_SCHEMA.md`.
 ---
 
 ## 5. Feuille de route SaaS (`saas/ARCHITECTURE.md`)
-- **V1** : Worker Python **MT5** (scan 28 FX sur `M30/H1/H2/H4` + spreads/swaps réels + calendrier éco) + **Alertes Telegram** + **Dashboard Web** (Pilote 25 000 €, Pipeline, Journal, Stats).
+- **V1** : Worker Python **MT5** (scan 28 FX toutes les `X` h ≥ `0,5h` sur `M30/H1/H2/H4` + spreads/swaps réels + calendrier éco) + **Alertes Gmail** (briefing dimanche soir + suivi jusqu'à **2 opportunités prises max/semaine**) + **Dashboard Web en ligne (Vercel + Neon)** (Pilote 25 000 €, Pipeline, Journal, Stats).
 - **V2** : Exécution semi-automatique 1-clic vers **MT5 démo**.
 - **V3** : Robot 100 % automatique avec kill-switch matériel (uniquement après 100+ trades validés en démo).

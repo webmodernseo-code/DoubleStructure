@@ -12,6 +12,7 @@ import {
   Clock,
   ImagePlus,
   Mail,
+  Maximize2,
   Menu,
   PauseCircle,
   PlayCircle,
@@ -34,7 +35,7 @@ import { estimateLotSize, type AccountSettings, type RiskSummary, type TradeRow 
 export interface OpportunityRow {
   id: number;
   pair: string;
-  phase: "Construction" | "Surveillance" | "En cours" | "Clôturé" | "Rejeté";
+  phase: "Construction" | "Surveillance" | "En consultation" | "En cours" | "Clôturé" | "Rejeté";
   direction: "Achat" | "Vente";
   timeframe: string;
   foundation: "Structure détachée" | "Two in One";
@@ -132,6 +133,10 @@ export function DashboardApp({ initialData }: { initialData: DashboardData }) {
   const [openChartOppId, setOpenChartOppId] = useState<number | null>(
     initialData.opportunities[0]?.id ?? null
   );
+  const [studioOpp, setStudioOpp] = useState<OpportunityRow | null>(null);
+  const [studioChecklist, setStudioChecklist] = useState<boolean[]>(() => CHECKLIST_12_ITEMS.map(() => false));
+  const [studioImg, setStudioImg] = useState<string | null>(null);
+  const [studioNote, setStudioNote] = useState<string>("");
   const [lightboxImg, setLightboxImg] = useState<{ title: string; src: string } | null>(null);
   const [phaseFilter, setPhaseFilter] = useState<string>("Actives");
   const [expandedTradeId, setExpandedTradeId] = useState<number | null>(null);
@@ -206,7 +211,7 @@ export function DashboardApp({ initialData }: { initialData: DashboardData }) {
     }
   };
 
-  const takeOpportunity = async (opp: OpportunityRow) => {
+  const takeOpportunity = async (opp: OpportunityRow, extra?: { checklist?: boolean[]; imgEntry?: string | null; noteEntry?: string }) => {
     setBusy(`take-${opp.id}`);
     try {
       const { lotSize } = estimateLotSize(opp.pair, opp.entry_price, opp.stop_loss, data.risk.currentRiskAmount);
@@ -230,17 +235,20 @@ export function DashboardApp({ initialData }: { initialData: DashboardData }) {
           stop_loss: opp.stop_loss,
           take_profit: opp.take_profit,
           status: "En cours",
-          notes_entry: opp.trigger_condition,
+          checklist_json: extra?.checklist,
+          img_entry: extra?.imgEntry ?? null,
+          notes_entry: extra?.noteEntry ?? opp.trigger_condition,
           notes_management: opp.management_zones,
         }),
       });
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || "Erreur lors de l'enregistrement");
+      setStudioOpp(null);
       await refresh();
       setExpandedTradeId(json.trade.id);
       setJournalSubTab("trades");
       setTab("journal");
-      notify("ok", `${opp.pair} ajouté au Journal (lot ${lotSize}).`);
+      notify("ok", `${opp.pair} validé et ajouté au Journal (lot ${lotSize}).`);
     } catch (e) {
       notify("err", e instanceof Error ? e.message : "Erreur");
     } finally {
@@ -327,11 +335,7 @@ export function DashboardApp({ initialData }: { initialData: DashboardData }) {
     }
   };
 
-  const handleImageUpload = async (
-    tradeId: number,
-    field: "img_entry" | "img_management" | "img_exit",
-    file: File
-  ) => {
+  const compressImageFile = (file: File, onDone: (dataUrl: string) => void) => {
     const reader = new FileReader();
     reader.onload = () => {
       const img = new Image();
@@ -344,17 +348,58 @@ export function DashboardApp({ initialData }: { initialData: DashboardData }) {
         const ctx = canvas.getContext("2d");
         if (!ctx) return;
         ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-        const dataUrl = canvas.toDataURL("image/jpeg", 0.78);
-        patchTrade(tradeId, { [field]: dataUrl }, "Capture graphique enregistrée.");
+        onDone(canvas.toDataURL("image/jpeg", 0.78));
       };
       img.src = String(reader.result);
     };
     reader.readAsDataURL(file);
   };
 
+  const handleImageUpload = async (
+    tradeId: number,
+    field: "img_entry" | "img_management" | "img_exit",
+    file: File
+  ) => {
+    compressImageFile(file, (dataUrl) => {
+      patchTrade(tradeId, { [field]: dataUrl }, "Capture graphique enregistrée.");
+    });
+  };
+
+  const openAnalysisStudio = async (opp: OpportunityRow) => {
+    setStudioOpp(opp);
+    setStudioChecklist(CHECKLIST_12_ITEMS.map(() => false));
+    setStudioImg(null);
+    setStudioNote(opp.trigger_condition || "");
+    if (opp.phase !== "En consultation" && opp.phase !== "En cours") {
+      await fetch("/api/opportunities", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: opp.id, phase: "En consultation" }),
+      });
+      await refresh();
+    }
+  };
+
+  const updateOppPhase = async (id: number, phase: OpportunityRow["phase"], msg: string) => {
+    setBusy(`phase-${id}`);
+    try {
+      await fetch("/api/opportunities", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id, phase }),
+      });
+      await refresh();
+      notify("ok", msg);
+    } finally {
+      setBusy(null);
+    }
+  };
+
   const filteredOpps = useMemo(() => {
     if (phaseFilter === "Actives") {
-      return data.opportunities.filter((o) => o.phase === "Surveillance" || o.phase === "Construction" || o.phase === "En cours");
+      return data.opportunities.filter(
+        (o) => o.phase === "Surveillance" || o.phase === "En consultation" || o.phase === "Construction" || o.phase === "En cours"
+      );
     }
     if (phaseFilter === "Toutes") return data.opportunities;
     return data.opportunities.filter((o) => o.phase === phaseFilter);
@@ -925,7 +970,7 @@ export function DashboardApp({ initialData }: { initialData: DashboardData }) {
           {tab === "pipeline" && (
             <div className="space-y-4">
               <div className="flex flex-wrap items-center gap-1.5">
-                {["Actives", "Surveillance", "Construction", "En cours", "Rejeté", "Toutes"].map((p) => (
+                {["Actives", "En consultation", "Surveillance", "Construction", "En cours", "Rejeté", "Toutes"].map((p) => (
                   <button
                     key={p}
                     type="button"
@@ -969,6 +1014,14 @@ export function DashboardApp({ initialData }: { initialData: DashboardData }) {
                         <div className="flex flex-wrap items-center gap-2">
                           <button
                             type="button"
+                            onClick={() => openAnalysisStudio(opp)}
+                            className="btn-surface inline-flex items-center gap-1.5 h-8 px-3 text-[12.5px] font-medium cursor-pointer"
+                          >
+                            <Maximize2 className="size-3.5" />
+                            Analyser en grand
+                          </button>
+                          <button
+                            type="button"
                             onClick={() => sendAlertEmail("opportunity", opp.id)}
                             disabled={busy === `mail-${opp.id}`}
                             className="btn-surface inline-flex items-center gap-1.5 h-8 px-3 text-[12.5px] font-medium cursor-pointer"
@@ -984,7 +1037,7 @@ export function DashboardApp({ initialData }: { initialData: DashboardData }) {
                               className="btn-jade inline-flex items-center gap-1.5 h-8 px-3.5 text-[12.5px] font-medium disabled:opacity-50 cursor-pointer"
                             >
                               <CheckCircle2 className="size-3.5" />
-                              J&apos;ai pris ce trade
+                              Valider le trade
                             </button>
                           )}
                         </div>
@@ -1385,6 +1438,160 @@ export function DashboardApp({ initialData }: { initialData: DashboardData }) {
           )}
         </main>
       </div>
+
+      {/* Studio d'analyse plein écran (En consultation — ne disparaît pas tant que tu ne valides pas) */}
+      {studioOpp && (
+        <div
+          className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-2 sm:p-4"
+          onPaste={(e) => {
+            const item = Array.from(e.clipboardData.items).find((it) => it.type.startsWith("image/"));
+            const file = item?.getAsFile();
+            if (file) {
+              compressImageFile(file, (dataUrl) => {
+                setStudioImg(dataUrl);
+                notify("ok", "Capture collée dans le Studio d'analyse.");
+              });
+            }
+          }}
+        >
+          <div className="w-full max-w-[1360px] max-h-[95vh] flex flex-col rounded-[16px] bg-[var(--surface)] border border-[var(--border)] shadow-lg overflow-hidden">
+            {/* Studio Header */}
+            <div className="flex flex-wrap items-center justify-between gap-2 px-5 py-3 border-b border-[var(--border)] bg-[var(--sidebar)]">
+              <div className="flex items-center gap-2.5">
+                <span className="text-[15px] font-bold text-[var(--foreground)]">{studioOpp.pair}</span>
+                <span className="text-[12px] font-mono px-2 py-0.5 rounded-md bg-[var(--info-bg)] text-[var(--info)] border border-[var(--info-border)] font-medium">
+                  En consultation · {studioOpp.timeframe}
+                </span>
+                <span className="text-[12.5px] text-[var(--text-secondary)]">
+                  {studioOpp.direction} · {studioOpp.foundation} · Ratio <strong className="font-mono">{Number(studioOpp.estimated_rr).toFixed(2)} R</strong>
+                </span>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    updateOppPhase(studioOpp.id, "Surveillance", "Remis en Surveillance.");
+                    setStudioOpp(null);
+                  }}
+                  className="btn-surface h-8 px-3 text-[12px] font-medium cursor-pointer"
+                >
+                  Laisser en surveillance
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    updateOppPhase(studioOpp.id, "Rejeté", "Opportunité rejetée.");
+                    setStudioOpp(null);
+                  }}
+                  className="h-8 px-3 rounded-[8px] border border-[var(--danger-border)] bg-[var(--danger-bg)] text-[var(--danger)] text-[12px] font-medium cursor-pointer"
+                >
+                  Rejeter
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    takeOpportunity(studioOpp, {
+                      checklist: studioChecklist,
+                      imgEntry: studioImg,
+                      noteEntry: studioNote,
+                    })
+                  }
+                  disabled={busy === `take-${studioOpp.id}`}
+                  className="btn-jade inline-flex items-center gap-1.5 h-8 px-3.5 text-[12.5px] font-medium cursor-pointer"
+                >
+                  <CheckCircle2 className="size-3.5" />
+                  Valider et prendre position
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setStudioOpp(null)}
+                  className="inline-flex size-8 items-center justify-center rounded-lg hover:bg-[var(--surface-hover)] cursor-pointer"
+                  aria-label="Fermer"
+                >
+                  <X className="size-4" />
+                </button>
+              </div>
+            </div>
+
+            {/* Studio Body: Large Real TradingView Chart + Right Validation Column */}
+            <div className="flex-1 overflow-y-auto grid grid-cols-1 lg:grid-cols-12 gap-4 p-4 bg-[var(--background)]">
+              <div className="lg:col-span-8 space-y-3">
+                <TradingViewChart pair={studioOpp.pair} timeframe={studioOpp.timeframe} height={520} />
+                <div className="ac-card p-3.5 text-[12.5px] text-[var(--foreground)]">
+                  <strong>Condition :</strong> {studioOpp.trigger_condition}
+                </div>
+              </div>
+
+              <div className="lg:col-span-4 space-y-3">
+                {/* Capture d'entrée (Ctrl+V ou fichier) */}
+                <div className="ac-card p-4 space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[12.5px] font-semibold text-[var(--foreground)]">Capture de prise de position</span>
+                    <span className="text-[11px] text-[var(--text-muted)]">Ctrl+V ou fichier</span>
+                  </div>
+                  {studioImg ? (
+                    <div className="space-y-1.5">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img src={studioImg} alt="Capture entrée" className="w-full h-36 object-cover rounded-[8px] border border-[var(--border)]" />
+                      <button type="button" onClick={() => setStudioImg(null)} className="text-[11.5px] text-[var(--danger)] cursor-pointer">
+                        Retirer la capture
+                      </button>
+                    </div>
+                  ) : (
+                    <label className="flex flex-col items-center justify-center h-28 rounded-[8px] border border-dashed border-[var(--border-control)] bg-[var(--sidebar)] text-[12px] text-[var(--text-muted)] hover:border-[#007F5F] cursor-pointer text-center px-3">
+                      <ImagePlus className="size-4 mb-1" />
+                      <span>Fais Win+Shift+S puis Ctrl+V ici, ou clique pour importer</span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        className="hidden"
+                        onChange={(e) => {
+                          const f = e.target.files?.[0];
+                          if (f) compressImageFile(f, setStudioImg);
+                        }}
+                      />
+                    </label>
+                  )}
+                  <textarea
+                    value={studioNote}
+                    onChange={(e) => setStudioNote(e.target.value)}
+                    rows={2}
+                    placeholder="Note d'analyse avant validation..."
+                    className="w-full rounded-[8px] border border-[var(--border-control)] bg-[var(--surface)] px-2.5 py-1.5 text-[12px]"
+                  />
+                </div>
+
+                {/* Checklist 12 points avant validation */}
+                <div className="ac-card p-4 space-y-2">
+                  <div className="flex items-center justify-between text-[12.5px]">
+                    <span className="font-semibold text-[var(--foreground)]">Checklist avant validation</span>
+                    <span className="font-mono text-[var(--brand-text)] font-medium">
+                      {studioChecklist.filter(Boolean).length}/12
+                    </span>
+                  </div>
+                  <div className="max-h-64 overflow-y-auto space-y-1.5 pr-1">
+                    {CHECKLIST_12_ITEMS.map((label, idx) => (
+                      <label key={label} className="flex items-start gap-2 rounded-[8px] bg-[var(--sidebar)] border border-[var(--border-subtle)] px-2.5 py-1.5 text-[11.5px] text-[var(--text-secondary)] cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={studioChecklist[idx]}
+                          onChange={() => {
+                            const next = [...studioChecklist];
+                            next[idx] = !next[idx];
+                            setStudioChecklist(next);
+                          }}
+                          className="mt-0.5 accent-[#007F5F]"
+                        />
+                        <span>{label}</span>
+                      </label>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Lightbox plein écran pour les captures du journal */}
       {lightboxImg && (

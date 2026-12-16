@@ -43,7 +43,7 @@ export async function POST(req: NextRequest) {
         opportunity_id, title, pair, timeframe, direction, structure_1, structure_2, foundation,
         entry_type, swap_status, plan_respected, risk_pct, risk_amount, lot_size,
         entry_price, stop_loss, take_profit, is_breakeven, status, result_r, result_pct,
-        day_of_week, month_name, entry_hour, checklist_json, notes_entry, notes_management, notes_exit
+        day_of_week, month_name, entry_hour, checklist_json, notes_entry, notes_management, notes_exit, img_entry
       ) VALUES (
         ${body.opportunity_id ?? null},
         ${body.title || `${body.pair} · ${body.direction} ${body.timeframe}`},
@@ -72,7 +72,8 @@ export async function POST(req: NextRequest) {
         ${JSON.stringify(checklist)}::jsonb,
         ${body.notes_entry || ""},
         ${body.notes_management || ""},
-        ${body.notes_exit || ""}
+        ${body.notes_exit || ""},
+        ${body.img_entry ?? null}
       )
       RETURNING *
     `;

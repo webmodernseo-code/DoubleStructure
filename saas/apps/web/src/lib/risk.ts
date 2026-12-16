@@ -88,6 +88,8 @@ export interface RiskSummary {
   dailyLimitAmount: number;
   weeklyLimitAmount: number;
   monthlyLimitAmount: number;
+  dailyPnlPct: number;
+  weeklyPnlPct: number;
 }
 
 export function getStartOfIsoWeek(date: Date): Date {
@@ -97,6 +99,23 @@ export function getStartOfIsoWeek(date: Date): Date {
   d.setDate(diff);
   d.setHours(0, 0, 0, 0);
   return d;
+}
+
+const parisDateFormatter = new Intl.DateTimeFormat("en-CA", {
+  timeZone: "Europe/Paris", year: "numeric", month: "2-digit", day: "2-digit",
+});
+
+function parisDateKey(date: Date): string {
+  const parts = Object.fromEntries(parisDateFormatter.formatToParts(date).map((part) => [part.type, part.value]));
+  return `${parts.year}-${parts.month}-${parts.day}`;
+}
+
+function parisWeekStartKey(date: Date): string {
+  const [year, month, day] = parisDateKey(date).split("-").map(Number);
+  const localDate = new Date(Date.UTC(year, month - 1, day));
+  const mondayOffset = (localDate.getUTCDay() + 6) % 7;
+  localDate.setUTCDate(localDate.getUTCDate() - mondayOffset);
+  return localDate.toISOString().slice(0, 10);
 }
 
 export function computeRiskSummary(settings: AccountSettings, trades: TradeRow[]): RiskSummary {
@@ -152,8 +171,16 @@ export function computeRiskSummary(settings: AccountSettings, trades: TradeRow[]
   const currentBalance = Number((initialCapital * (1 + totalPct / 100)).toFixed(2));
   const totalPnlEur = Number((currentBalance - initialCapital).toFixed(2));
 
-  // Monthly Profit Management
   const now = new Date();
+  const todayKey = parisDateKey(now);
+  const weekStartKey = parisWeekStartKey(now);
+  const realizedPct = (trade: TradeRow) => Number(trade.result_pct ?? Number(trade.result_r ?? 0) * (trade.risk_pct || baseRisk));
+  const tradesToday = closedTrades.filter((trade) => parisDateKey(new Date(trade.closed_at ?? trade.opened_at)) === todayKey);
+  const tradesThisWeek = closedTrades.filter((trade) => parisDateKey(new Date(trade.closed_at ?? trade.opened_at)) >= weekStartKey);
+  const dailyPnlPct = Number(tradesToday.reduce((sum, trade) => sum + realizedPct(trade), 0).toFixed(2));
+  const weeklyPnlPct = Number(tradesThisWeek.reduce((sum, trade) => sum + realizedPct(trade), 0).toFixed(2));
+
+  // Monthly Profit Management
   const currentMonth = now.getMonth();
   const currentYear = now.getFullYear();
 
@@ -194,10 +221,9 @@ export function computeRiskSummary(settings: AccountSettings, trades: TradeRow[]
   const openRiskPct = Number(openNonBe.reduce((acc, t) => acc + Number(t.risk_pct || currentRiskPct), 0).toFixed(2));
 
   // Weekly quota (Mon -> Sun)
-  const weekStart = getStartOfIsoWeek(now);
   const weeklyTakenCount = trades.filter((t) => {
     if (t.status === "Observation") return false;
-    return new Date(t.opened_at).getTime() >= weekStart.getTime();
+    return parisDateKey(new Date(t.opened_at)) >= weekStartKey;
   }).length;
 
   const weeklyQuota = Number(settings.weekly_quota) || 2;
@@ -208,6 +234,10 @@ export function computeRiskSummary(settings: AccountSettings, trades: TradeRow[]
     blockReason = "Coupe-circuit −50 % atteint : arrêt obligatoire.";
   } else if (pausedUntilSunday) {
     blockReason = "Pause manuelle activée jusqu'au prochain dimanche.";
+  } else if (dailyPnlPct <= -Number(settings.daily_limit_pct)) {
+    blockReason = `Limite de perte quotidienne (−${settings.daily_limit_pct} %) atteinte.`;
+  } else if (weeklyPnlPct <= -Number(settings.weekly_limit_pct)) {
+    blockReason = `Limite de perte hebdomadaire (−${settings.weekly_limit_pct} %) atteinte.`;
   } else if (monthlyLocked) {
     blockReason = `Profit Management activé : plancher mensuel +${monthlyFloorPct} % atteint.`;
   } else if (monthlyCurrentPct <= -settings.monthly_limit_pct) {
@@ -262,6 +292,8 @@ export function computeRiskSummary(settings: AccountSettings, trades: TradeRow[]
     dailyLimitAmount: Number(((initialCapital * settings.daily_limit_pct) / 100).toFixed(2)),
     weeklyLimitAmount: Number(((initialCapital * settings.weekly_limit_pct) / 100).toFixed(2)),
     monthlyLimitAmount: Number(((initialCapital * settings.monthly_limit_pct) / 100).toFixed(2)),
+    dailyPnlPct,
+    weeklyPnlPct,
   };
 }
 

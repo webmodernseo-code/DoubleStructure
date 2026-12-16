@@ -24,8 +24,12 @@ load_dotenv()
 SAAS_API_URL = os.getenv("SAAS_API_URL", "http://localhost:3000").rstrip("/")
 SCANNER_API_KEY = os.getenv("SCANNER_API_KEY", "ds-mt5-secret-change-me")
 SYMBOL_SUFFIX = os.getenv("MT5_SYMBOL_SUFFIX", "")
+EXPECTED_MT5_SERVER = os.getenv("MT5_EXPECTED_SERVER", "MetaQuotes-Demo")
+EXPECTED_MT5_LOGIN = os.getenv("MT5_EXPECTED_LOGIN", "").strip()
 DEFAULT_INTERVAL_HOURS = max(0.5, float(os.getenv("SCAN_INTERVAL_HOURS", "1.0")))
 PARIS_TZ = pytz.timezone("Europe/Paris")
+_CONFIG_CACHE = None
+_CONFIG_CACHE_AT = 0.0
 
 PAIRS_28 = [
     "EUR/USD", "GBP/USD", "AUD/USD", "NZD/USD", "USD/CAD", "USD/CHF", "USD/JPY",
@@ -54,131 +58,156 @@ def is_valid_paris_window(now_paris: datetime) -> bool:
     return 8 <= now_paris.hour < 21
 
 
+def get_worker_config(force: bool = False):
+    global _CONFIG_CACHE, _CONFIG_CACHE_AT
+    if not SCANNER_API_KEY or SCANNER_API_KEY == "ds-mt5-secret-change-me":
+        raise RuntimeError("SCANNER_API_KEY manquante")
+    if not force and _CONFIG_CACHE is not None and time.monotonic() - _CONFIG_CACHE_AT < 60:
+        return _CONFIG_CACHE
+    response = requests.get(
+        f"{SAAS_API_URL}/api/scanner/config",
+        headers={"x-scanner-key": SCANNER_API_KEY}, timeout=15,
+    )
+    response.raise_for_status()
+    _CONFIG_CACHE = response.json()
+    _CONFIG_CACHE_AT = time.monotonic()
+    return _CONFIG_CACHE
+
+
+def is_expected_demo_account(account) -> bool:
+    if not account or account.trade_mode != mt5.ACCOUNT_TRADE_MODE_DEMO or account.server != EXPECTED_MT5_SERVER:
+        return False
+    return bool(EXPECTED_MT5_LOGIN) and str(account.login) == EXPECTED_MT5_LOGIN
+
+
 def analyze_dataframe(pair: str, tf_name: str, df: pd.DataFrame, swap_long: float, swap_short: float):
-    if len(df) < 140:
+    bars_per_day = {"M30": 48, "H1": 24, "H2": 12, "H4": 6}.get(tf_name)
+    if not bars_per_day:
         return None
 
-    df = df.copy()
+    # Keep several days for Structure 2 and roughly ten trading days for Structure 1.
+    s2_len = 3 * bars_per_day
+    s1_len = 10 * bars_per_day
+    if len(df) < s2_len + s1_len + 100:
+        return None
+
+    df = df.copy().reset_index(drop=True)
     df["ema100"] = df["close"].ewm(span=100, adjust=False).mean()
-    tr = pd.concat(
-        [
-            df["high"] - df["low"],
-            (df["high"] - df["close"].shift(1)).abs(),
-            (df["low"] - df["close"].shift(1)).abs(),
-        ],
-        axis=1,
-    ).max(axis=1)
+    tr = pd.concat([
+        df["high"] - df["low"],
+        (df["high"] - df["close"].shift(1)).abs(),
+        (df["low"] - df["close"].shift(1)).abs(),
+    ], axis=1).max(axis=1)
     df["atr14"] = tr.rolling(14).mean()
 
-    s2_len = 35
-    s1_len = 65
-    recent = df.iloc[-s2_len:]
-    prior = df.iloc[-(s2_len + s1_len):-s2_len]
-
-    below_ratio = (prior["close"] < prior["ema100"]).mean()
-    above_ratio = (prior["close"] > prior["ema100"]).mean()
-
-    had_downtrend = below_ratio >= 0.70
-    had_uptrend = above_ratio >= 0.70
-    if not had_downtrend and not had_uptrend:
-        return None
-
-    s2_high = float(recent["high"].max())
-    s2_low = float(recent["low"].min())
-    s2_range = s2_high - s2_low
-
-    full_window = df.iloc[-(s2_len + s1_len):]
-    s1_high = float(full_window["high"].max())
-    s1_low = float(full_window["low"].min())
+    s1_start = len(df) - s2_len - s1_len
+    s1 = df.iloc[s1_start:len(df) - s2_len]
+    s2 = df.iloc[-s2_len:]
+    s1_high = float(s1["high"].max())
+    s1_low = float(s1["low"].min())
+    s2_high = float(s2["high"].max())
+    s2_low = float(s2["low"].min())
     s1_range = s1_high - s1_low
-    if s1_range <= 0 or s2_range <= 0:
+    s2_range = s2_high - s2_low
+    if min(s1_range, s2_range) <= 0:
+        return None
+    compression = s2_range / s1_range
+    if not 0.14 <= compression <= 0.60:
         return None
 
-    compression = s2_range / s1_range
-    if not (0.14 <= compression <= 0.60):
+    # Require a Dow sequence of at least three confirmed swing highs and lows.
+    width = 3
+    pivot_highs = []
+    pivot_lows = []
+    highs = s1["high"].to_numpy()
+    lows = s1["low"].to_numpy()
+    for i in range(width, len(s1) - width):
+        if all(highs[i] > highs[i - n] for n in range(1, width + 1)) and all(highs[i] >= highs[i + n] for n in range(1, width + 1)):
+            pivot_highs.append(float(highs[i]))
+        if all(lows[i] < lows[i - n] for n in range(1, width + 1)) and all(lows[i] <= lows[i + n] for n in range(1, width + 1)):
+            pivot_lows.append(float(lows[i]))
+    if len(pivot_highs) < 3 or len(pivot_lows) < 3:
+        return None
+    last_highs = pivot_highs[-3:]
+    last_lows = pivot_lows[-3:]
+    downtrend = all(a > b for a, b in zip(last_highs, last_highs[1:])) and all(a > b for a, b in zip(last_lows, last_lows[1:]))
+    uptrend = all(a < b for a, b in zip(last_highs, last_highs[1:])) and all(a < b for a, b in zip(last_lows, last_lows[1:]))
+    if not downtrend and not uptrend:
         return None
 
     last = df.iloc[-1]
     close_price = float(last["close"])
     ema_now = float(last["ema100"])
-    ema_prev = float(df.iloc[-16]["ema100"])
-    atr_now = max(float(last["atr14"]), 1e-5)
+    atr_now = float(last["atr14"])
+    if not np.isfinite(atr_now) or atr_now <= 0 or not s2_low <= ema_now <= s2_high:
+        return None
+    ema_s2_start = float(df.iloc[-s2_len]["ema100"])
+    # EMA must flatten within Structure 2 rather than trend sharply through it.
+    if abs(ema_now - ema_s2_start) / atr_now > 0.8:
+        return None
 
-    ema_slope_norm = abs(ema_now - ema_prev) / atr_now
-    if ema_slope_norm > 1.8:
+    # Require repeated tests of both boundaries; highs/lows include candle bodies and wicks.
+    tolerance = max(s2_range * 0.08, atr_now * 0.10)
+    high_touches = int((s2["high"] >= s2_high - tolerance).sum())
+    low_touches = int((s2["low"] <= s2_low + tolerance).sum())
+    if high_touches < 2 or low_touches < 2:
         return None
 
     is_jpy = "JPY" in pair
     digits = 3 if is_jpy else 5
-    margin = 0.05 if is_jpy else 0.0005
-
-    if had_downtrend:
+    pip_size = 0.01 if is_jpy else 0.0001
+    margin = max(pip_size, atr_now * 0.05)
+    if downtrend:
         direction = "Achat"
-        entry = round(s2_high + margin * 0.4, digits)
+        entry = round(s2_high + margin, digits)
         sl = round(min(s2_low, ema_now) - margin, digits)
         tp = round(s1_high, digits)
-        risk_dist = max(entry - sl, atr_now)
-        rr = round((tp - entry) / risk_dist, 2)
-        dist_to_break = (s2_high - close_price) / s2_range
-        ready = close_price >= ema_now and dist_to_break <= 0.30 and rr >= 2.5
-        phase = "Surveillance" if ready else "Construction"
         swap_val = swap_long
-        cond = (
-            f"SI une bougie {tf_name} clôture franchement au-dessus de {entry} "
-            f"(au-dessus de la zone et de l'EMA 100 à {round(ema_now, digits)}), entre 8h et 21h, sans doji → Achat."
-        )
+        trigger = f"Attendre une clôture franche au-dessus de {entry} et de l'EMA 100, sans doji ni réintégration; confirmer la cassure de ligne de tendance manuellement."
+        structure_1 = f"Pivots Dow baissiers confirmés ({round(s1_low, digits)} – {round(s1_high, digits)})"
     else:
         direction = "Vente"
-        entry = round(s2_low - margin * 0.4, digits)
+        entry = round(s2_low - margin, digits)
         sl = round(max(s2_high, ema_now) + margin, digits)
         tp = round(s1_low, digits)
-        risk_dist = max(sl - entry, atr_now)
-        rr = round((entry - tp) / risk_dist, 2)
-        dist_to_break = (close_price - s2_low) / s2_range
-        ready = close_price <= ema_now and dist_to_break <= 0.30 and rr >= 2.5
-        phase = "Surveillance" if ready else "Construction"
         swap_val = swap_short
-        cond = (
-            f"SI une bougie {tf_name} clôture franchement sous {entry} "
-            f"(sous la zone et sous l'EMA 100 à {round(ema_now, digits)}), entre 8h et 21h, sans doji → Vente."
-        )
+        trigger = f"Attendre une clôture franche sous {entry} et sous l'EMA 100, sans doji ni réintégration; confirmer la cassure de ligne de tendance manuellement."
+        structure_1 = f"Pivots Dow haussiers confirmés ({round(s1_low, digits)} – {round(s1_high, digits)})"
 
-    if rr < 2.0:
+    risk_distance = entry - sl if direction == "Achat" else sl - entry
+    reward_distance = tp - entry if direction == "Achat" else entry - tp
+    if risk_distance <= 0 or reward_distance <= 0:
+        return None
+    rr = round(reward_distance / risk_distance, 2)
+    if rr < 2.5:
         return None
 
     swap_status = "Positif" if swap_val > 0 else ("Négatif" if swap_val < 0 else "Neutre")
-    candles = [
-        {
-            "time": int(row["time"]),
-            "open": float(row["open"]),
-            "high": float(row["high"]),
-            "low": float(row["low"]),
-            "close": float(row["close"]),
-        }
-        for _, row in df.iloc[-80:].iterrows()
-    ]
-
+    candles = [{
+        "time": int(row["time"]), "open": float(row["open"]), "high": float(row["high"]),
+        "low": float(row["low"]), "close": float(row["close"]),
+    } for _, row in df.iloc[-160:].iterrows()]
     return {
         "pair": pair,
-        "phase": phase,
+        "phase": "Construction",
         "direction": direction,
         "timeframe": tf_name,
-        "foundation": "Structure détachée",
-        "structure_1": f"Tendance {'baissière' if direction == 'Achat' else 'haussière'} préalable ({round(s1_low, digits)} – {round(s1_high, digits)})",
-        "structure_2": f"Consolidation ({round(s2_low, digits)} – {round(s2_high, digits)})",
+        "foundation": "À confirmer manuellement",
+        "structure_1": structure_1,
+        "structure_2": f"Consolidation {s2_len // bars_per_day} jours ({round(s2_low, digits)} – {round(s2_high, digits)})",
         "s2_type": "Consolidation",
-        "psych_zone": f"{round(s2_high if direction == 'Achat' else s2_low, digits)}",
-        "trigger_condition": cond,
+        "psych_zone": f"Bande corps + mèches : {round(s2_low, digits)} – {round(s2_high, digits)}",
+        "trigger_condition": trigger,
         "entry_price": entry,
         "stop_loss": sl,
         "take_profit": tp,
         "estimated_rr": rr,
         "ema_100": round(ema_now, digits),
-        "ema_note": f"{tf_name} : {round(ema_now, digits)} (prix {'au-dessus' if close_price >= ema_now else 'en dessous'})",
+        "ema_note": f"{tf_name} : {round(ema_now, digits)} (EMA aplatie dans Structure 2)",
         "management_zones": f"Milieu S1 : {round((entry + tp) / 2, digits)}",
         "swap_status": swap_status,
-        "news_warning": "Vérifier calendrier économique (NFP, CPI, FOMC, taux) avant exécution.",
-        "comment": f"Détecté automatiquement via MT5 ({tf_name}).",
+        "news_warning": "Calendrier économique non intégré : vérifier NFP, CPI, PPI, banques centrales et chômage avant toute décision.",
+        "comment": "Pré-analyse MT5 à vérifier visuellement. La fondation et la cassure de trendline restent à confirmer par le trader.",
         "candles_json": candles,
     }
 
@@ -198,7 +227,11 @@ def run_scan_once(force: bool = False):
         raise RuntimeError(f"Impossible de se connecter à MetaTrader 5 : {mt5.last_error()}")
 
     detected = []
+    symbols_scanned = 0
     try:
+        account = mt5.account_info()
+        if not is_expected_demo_account(account):
+            raise RuntimeError("Compte MT5 refusÃ© : seul le compte dÃ©mo configurÃ© est autorisÃ©")
         for pair in PAIRS_28:
             symbol = pair.replace("/", "") + SYMBOL_SUFFIX
             info = mt5.symbol_info(symbol)
@@ -206,10 +239,11 @@ def run_scan_once(force: bool = False):
                 continue
             if not info.visible:
                 mt5.symbol_select(symbol, True)
+            symbols_scanned += 1
 
             # Priorité M30, H1, H2 puis H4
             for tf_name in ["M30", "H1", "H2", "H4"]:
-                rates = mt5.copy_rates_from_pos(symbol, TF_MAP[tf_name], 0, 160)
+                rates = mt5.copy_rates_from_pos(symbol, TF_MAP[tf_name], 0, 800)
                 if rates is None or len(rates) < 140:
                     continue
                 df = pd.DataFrame(rates)
@@ -221,6 +255,16 @@ def run_scan_once(force: bool = False):
         mt5.shutdown()
 
     print(f"[{now_paris.strftime('%H:%M')}] Scan MT5 terminé : {len(detected)} opportunité(s) détectée(s).")
+    try:
+        heartbeat = requests.post(
+            f"{SAAS_API_URL}/api/scanner/heartbeat",
+            json={"pairs_scanned": symbols_scanned, "candidate_count": len(detected)},
+            headers={"x-scanner-key": SCANNER_API_KEY}, timeout=15,
+        )
+        print(f"Statut du scan SaaS : HTTP {heartbeat.status_code}")
+    except requests.RequestException as exc:
+        print(f"Statut du scan non transmis : {exc}")
+
     if detected:
         resp = requests.post(
             f"{SAAS_API_URL}/api/opportunities",
@@ -234,6 +278,7 @@ def run_scan_once(force: bool = False):
         requests.post(
             f"{SAAS_API_URL}/api/alerts/send",
             json={"type": "sunday_briefing"},
+            headers={"x-scanner-key": SCANNER_API_KEY},
             timeout=30,
         )
         print("Briefing du dimanche soir déclenché.")
@@ -254,6 +299,7 @@ def process_mt5_order_queue():
         orders = resp.json().get("orders", [])
         if not orders:
             return
+        worker_config = get_worker_config(force=True)
     except Exception:
         return
 
@@ -261,13 +307,38 @@ def process_mt5_order_queue():
         return
 
     try:
-        for order in orders:
+        for candidate in orders:
+            account = mt5.account_info()
+            if not is_expected_demo_account(account):
+                return
+            def transition(status, **fields):
+                return requests.patch(
+                    f"{SAAS_API_URL}/api/mt5/orders",
+                    json={"id": int(candidate["id"]), "status": status, **fields},
+                    headers={"x-scanner-key": SCANNER_API_KEY}, timeout=15,
+                )
+            claim = transition("processing")
+            if claim.status_code != 200:
+                continue
+            order = claim.json()["order"]
+            if not is_valid_paris_window(datetime.now(PARIS_TZ)):
+                transition("failed", error_message="Hors horaires autorisés ou mois exclu")
+                continue
+            if not worker_config.get("can_take_new_trade"):
+                transition("failed", error_message=worker_config.get("risk_block_reason") or "Nouveaux trades bloqués")
+                continue
+            if account.currency != "EUR":
+                transition("failed", error_message="Devise du compte différente de l'euro")
+                continue
+            if order["pair"] not in PAIRS_28 or order["direction"] not in ("Achat", "Vente"):
+                transition("failed", error_message="Paire ou sens invalide")
+                continue
             symbol = order["pair"].replace("/", "") + SYMBOL_SUFFIX
             info = mt5.symbol_info(symbol)
             if info is None:
                 requests.patch(
                     f"{SAAS_API_URL}/api/mt5/orders",
-                    json={"id": order["id"], "status": "failed", "error_message": f"Symbole {symbol} introuvable sur MT5"},
+                    json={"id": int(order["id"]), "status": "failed", "error_message": f"Symbole {symbol} introuvable sur MT5"},
                     headers={"x-scanner-key": SCANNER_API_KEY},
                     timeout=15,
                 )
@@ -276,6 +347,9 @@ def process_mt5_order_queue():
                 mt5.symbol_select(symbol, True)
 
             tick = mt5.symbol_info_tick(symbol)
+            if not tick:
+                transition("failed", error_message="Cotation indisponible")
+                continue
             is_buy = order["direction"] == "Achat"
             price = tick.ask if is_buy else tick.bid
             order_type = mt5.ORDER_TYPE_BUY if is_buy else mt5.ORDER_TYPE_SELL
@@ -297,12 +371,42 @@ def process_mt5_order_queue():
             if order.get("take_profit"):
                 req["tp"] = float(order["take_profit"])
 
+            sign = 1 if is_buy else -1
+            risk = sign * (price - req.get("sl", price))
+            reward = sign * (req.get("tp", price) - price)
+            if risk <= 0 or reward + 1e-12 < 2.5 * risk:
+                transition("failed", error_message="SL ou ratio invalide")
+                continue
+            cash_risk = mt5.order_calc_profit(order_type, symbol, float(order["lot_size"]), price, float(req["sl"]))
+            if cash_risk is None or cash_risk >= 0 or abs(cash_risk) > float(worker_config["current_risk_amount_eur"]) + 0.01:
+                transition("failed", error_message="Risque estimé MT5 supérieur au palier autorisé")
+                continue
+            volume = float(order["lot_size"])
+            volume_step = float(info.volume_step or 0)
+            if volume < float(info.volume_min) or volume > float(info.volume_max) or volume_step <= 0:
+                transition("failed", error_message="Taille de lot hors limites du courtier")
+                continue
+            if abs(volume / volume_step - round(volume / volume_step)) > 1e-7:
+                transition("failed", error_message="Taille de lot incompatible avec le pas du courtier")
+                continue
+            margin = mt5.order_calc_margin(order_type, symbol, volume, price)
+            if margin is None or margin > float(account.margin_free):
+                transition("failed", error_message="Marge libre insuffisante")
+                continue
+            checked = mt5.order_check(req)
+            if checked is None or checked.retcode != 0:
+                transition("failed", error_message=f"Contrôle MT5 refusé : {checked.comment if checked else mt5.last_error()}")
+                continue
+            current = mt5.account_info()
+            if not is_expected_demo_account(current) or current.login != account.login:
+                transition("failed", error_message="Compte démo modifié")
+                return
             result = mt5.order_send(req)
             if result is not None and result.retcode == mt5.TRADE_RETCODE_DONE:
                 print(f"[MT5] Ordre exécuté : {symbol} {order['direction']} {order['lot_size']} lot (Ticket #{result.order})")
                 requests.patch(
                     f"{SAAS_API_URL}/api/mt5/orders",
-                    json={"id": order["id"], "status": "executed", "mt5_ticket": int(result.order)},
+                    json={"id": int(order["id"]), "status": "executed", "mt5_ticket": int(result.order)},
                     headers={"x-scanner-key": SCANNER_API_KEY},
                     timeout=15,
                 )
@@ -311,7 +415,7 @@ def process_mt5_order_queue():
                 print(f"[MT5] Échec ordre {symbol} : {err_msg}")
                 requests.patch(
                     f"{SAAS_API_URL}/api/mt5/orders",
-                    json={"id": order["id"], "status": "failed", "error_message": err_msg},
+                    json={"id": int(order["id"]), "status": "failed", "error_message": err_msg},
                     headers={"x-scanner-key": SCANNER_API_KEY},
                     timeout=15,
                 )
@@ -330,8 +434,8 @@ if __name__ == "__main__":
             # 2) Lance le scan 28 paires toutes les X heures
             interval_h = DEFAULT_INTERVAL_HOURS
             try:
-                cfg = requests.get(f"{SAAS_API_URL}/api/dashboard", timeout=15).json()
-                interval_h = max(0.5, float(cfg["settings"]["scan_interval_hours"]))
+                cfg = get_worker_config()
+                interval_h = max(0.5, float(cfg["scan_interval_hours"]))
             except Exception:
                 pass
 

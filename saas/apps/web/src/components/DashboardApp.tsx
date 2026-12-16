@@ -84,6 +84,39 @@ interface DashboardData {
   alertLogs: AlertLogRow[];
 }
 
+function DemoAccount() {
+  const [message, setMessage] = useState("");
+  useEffect(() => {
+    if (!["localhost", "127.0.0.1"].includes(location.hostname)) return;
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout>;
+    async function read() {
+      try {
+        const res = await fetch("/api/mt5/account", {
+          cache: "no-store", headers: { "x-ds-local": "1" }, signal: controller.signal,
+        });
+        if (res.status === 403) return;
+        const account = await res.json();
+        if (account.state === "connected") {
+          const money = new Intl.NumberFormat("fr-FR", { style: "currency", currency: account.currency });
+          setMessage(`Solde ${money.format(account.balance)} · Valeur du compte ${money.format(account.equity)} · Positions ouvertes ${account.positions} · Relevé à ${new Date(account.at).toLocaleTimeString("fr-FR")}`);
+        } else {
+          setMessage(account.state === "wrong_account" ? "Compte ignoré. Sélectionne MetaQuotes-Demo." : "Connexion en attente. Vérifie que le compte démo est ouvert dans MT5.");
+        }
+      } catch {
+        if (!controller.signal.aborted) setMessage("Lecture indisponible. Nouvelle tentative dans 30 secondes.");
+      }
+      if (!controller.signal.aborted) timer = setTimeout(read, 30000);
+    }
+    void read();
+    return () => { controller.abort(); clearTimeout(timer); };
+  }, []);
+  if (!message) return null;
+  return <div className="ac-card p-4 flex flex-wrap items-center gap-3 text-[13px]">
+    <strong>MT5 démo · Lecture seule</strong><span>{message}</span>
+  </div>;
+}
+
 type TabKey = "pilote" | "pipeline" | "journal" | "settings";
 
 function formatEur(val: number): string {
@@ -416,23 +449,52 @@ export function DashboardApp({ initialData }: { initialData: DashboardData }) {
     stopLoss?: number | null;
     takeProfit?: number | null;
   }) => {
+    const confirmed = window.confirm(
+      `Envoyer cet ordre sur le compte MT5 démo ?\n\n${params.direction} ${params.pair}\nLot : ${params.lotSize}\nSL : ${params.stopLoss}\nTP : ${params.takeProfit}\n\nVérifie ces niveaux avant de confirmer.`
+    );
+    if (!confirmed) return;
     setBusy(`mt5-${params.tradeId ?? params.pair}`);
     try {
       const res = await fetch("/api/mt5/orders", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          trade_id: params.tradeId ?? null,
+          trade_id: Number(params.tradeId),
           pair: params.pair,
           direction: params.direction,
-          lot_size: params.lotSize,
-          stop_loss: params.stopLoss ?? null,
-          take_profit: params.takeProfit ?? null,
+          lot_size: Number(params.lotSize),
+          stop_loss: Number(params.stopLoss),
+          take_profit: Number(params.takeProfit),
         }),
       });
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || "Erreur d'envoi MT5");
-      notify("ok", `Ordre ${params.pair} (${params.lotSize} lot) mis en file pour MT5 — apparaîtra sur ton téléphone dès exécution.`);
+      const orderId = Number(json.order?.id);
+      if (!Number.isSafeInteger(orderId) || orderId <= 0) throw new Error("Réponse MT5 invalide");
+      for (let attempt = 0; attempt < 15; attempt++) {
+        await new Promise((resolve) => setTimeout(resolve, 2000));
+        const statusResponse = await fetch(`/api/mt5/orders?id=${orderId}`);
+        const statusJson = await statusResponse.json();
+        if (!statusResponse.ok) throw new Error(statusJson.error || "Statut MT5 indisponible");
+        const status = statusJson.order?.status;
+        if (status === "executed") {
+          notify("ok", `Ordre exécuté sur MT5 · Ticket ${statusJson.order.mt5_ticket}.`);
+          return;
+        }
+        if (status === "failed" || status === "cancelled") throw new Error(statusJson.order.error_message || "Ordre MT5 refusé.");
+      }
+      const cancellation = await fetch(`/api/mt5/orders?id=${orderId}`, { method: "DELETE" });
+      if (cancellation.ok) {
+        notify("err", "Worker MT5 indisponible : la demande a été annulée, aucun ordre n’a été envoyé.");
+        return;
+      }
+      const latestResponse = await fetch(`/api/mt5/orders?id=${orderId}`);
+      const latestJson = await latestResponse.json();
+      if (latestJson.order?.status === "executed") {
+        notify("ok", `Ordre exécuté sur MT5 · Ticket ${latestJson.order.mt5_ticket}.`);
+      } else {
+        notify("err", "MT5 a commencé à traiter l’ordre. Vérifie MT5 avant de cliquer à nouveau.");
+      }
     } catch (e) {
       notify("err", e instanceof Error ? e.message : "Erreur MT5");
     } finally {
@@ -831,6 +893,7 @@ export function DashboardApp({ initialData }: { initialData: DashboardData }) {
           {/* ==================== 1. DASHBOARD ==================== */}
           {tab === "pilote" && (
             <div className="space-y-5">
+              <DemoAccount />
               {/* 4 KPI Cards */}
               <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
                 <div className="ac-card p-5">
@@ -1382,12 +1445,12 @@ export function DashboardApp({ initialData }: { initialData: DashboardData }) {
                                       tradeId: trade.id,
                                       pair: trade.pair,
                                       direction: trade.direction,
-                                      lotSize: trade.lot_size ?? 0.01,
+                                      lotSize: trade.lot_size ?? 0,
                                       stopLoss: trade.stop_loss,
                                       takeProfit: trade.take_profit,
                                     })
                                   }
-                                  disabled={busy === `mt5-${trade.id}`}
+                                  disabled={!!trade.mt5_ticket || !trade.lot_size || !trade.stop_loss || !trade.take_profit || busy === `mt5-${trade.id}`}
                                   className="btn-jade inline-flex items-center gap-1.5 h-8 px-3 text-[12px] font-medium cursor-pointer"
                                 >
                                   <Send className="size-3.5" />

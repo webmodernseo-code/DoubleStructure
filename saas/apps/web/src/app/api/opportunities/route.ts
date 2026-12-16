@@ -48,8 +48,6 @@ export async function POST(req: NextRequest) {
             ema_note = ${item.ema_note ?? ""},
             management_zones = ${item.management_zones ?? ""},
             swap_status = ${item.swap_status ?? "Neutre"},
-            news_warning = ${item.news_warning ?? ""},
-            comment = ${item.comment ?? ""},
             candles_json = ${item.candles_json ? JSON.stringify(item.candles_json) : null}::jsonb,
             updated_at = NOW()
           WHERE id = ${existing[0].id}
@@ -140,24 +138,19 @@ export async function PATCH(req: NextRequest) {
     const body = await req.json();
     const sql = getSql();
     const id = Number(body.id);
-    const curRows = await sql`SELECT * FROM opportunities WHERE id = ${id}`;
-    if (curRows.length === 0) {
-      return NextResponse.json({ error: "Opportunité introuvable" }, { status: 404 });
-    }
-    const cur = curRows[0];
-
     const res = await sql`
       UPDATE opportunities
       SET
-        phase = ${body.phase !== undefined ? body.phase : cur.phase},
-        comment = ${body.comment !== undefined ? body.comment : cur.comment},
-        news_warning = ${body.news_warning !== undefined ? body.news_warning : cur.news_warning},
-        tv_chart_url = ${body.tv_chart_url !== undefined ? body.tv_chart_url : (cur.tv_chart_url ?? "")},
-        analysis_img = ${body.analysis_img !== undefined ? body.analysis_img : cur.analysis_img},
+        phase = COALESCE(${body.phase ?? null}, phase),
+        comment = COALESCE(${body.comment ?? null}, comment),
+        news_warning = COALESCE(${body.news_warning ?? null}, news_warning),
+        tv_chart_url = COALESCE(${body.tv_chart_url ?? null}, tv_chart_url),
+        analysis_img = CASE WHEN ${body.analysis_img !== undefined} THEN ${body.analysis_img ?? null} ELSE analysis_img END,
         updated_at = NOW()
       WHERE id = ${id}
       RETURNING *
     `;
+    if (!res.length) return NextResponse.json({ error: "Opportunité introuvable" }, { status: 404 });
     return NextResponse.json({ opportunity: res[0] });
   } catch (err) {
     return NextResponse.json({ error: err instanceof Error ? err.message : "Erreur" }, { status: 500 });

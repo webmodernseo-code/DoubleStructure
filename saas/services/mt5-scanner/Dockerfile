@@ -12,7 +12,7 @@ ENV DEBIAN_FRONTEND=noninteractive \
 RUN dpkg --add-architecture i386 \
     && apt-get update \
     && apt-get install -y --no-install-recommends \
-       ca-certificates curl python3 python3-pip wine wine32 xvfb xauth \
+       ca-certificates curl python3 python3-pip wine wine64 wine32 xvfb xauth \
        fonts-liberation cabextract \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --create-home --uid 10001 --shell /usr/sbin/nologin worker \
@@ -28,7 +28,7 @@ RUN python3 -m pip download --only-binary=:all: \
 USER worker
 
 RUN set -eux; \
-    mkdir -p "$WINEPREFIX"; \
+    rm -rf "$WINEPREFIX"; \
     curl --fail --location --retry 3 \
       "https://www.python.org/ftp/python/${PYTHON_VERSION}/python-${PYTHON_VERSION}-amd64.exe" \
       --output /tmp/python-installer.exe; \

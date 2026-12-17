@@ -114,6 +114,40 @@ export async function PATCH(req: NextRequest) {
     const riskPct = body.risk_pct !== undefined ? Number(body.risk_pct) : Number(cur.risk_pct);
     const resultPct = resultR !== null ? Number((resultR * riskPct).toFixed(2)) : null;
 
+    const entryPrice =
+      body.entry_price !== undefined
+        ? body.entry_price === null || body.entry_price === ""
+          ? null
+          : Number(body.entry_price)
+        : cur.entry_price;
+    const stopLoss =
+      body.stop_loss !== undefined
+        ? body.stop_loss === null || body.stop_loss === ""
+          ? null
+          : Number(body.stop_loss)
+        : cur.stop_loss;
+    const takeProfit =
+      body.take_profit !== undefined
+        ? body.take_profit === null || body.take_profit === ""
+          ? null
+          : Number(body.take_profit)
+        : cur.take_profit;
+    let lotSize =
+      body.lot_size !== undefined
+        ? body.lot_size === null || body.lot_size === ""
+          ? null
+          : Number(body.lot_size)
+        : cur.lot_size;
+    if (
+      body.lot_size === undefined &&
+      (body.entry_price !== undefined || body.stop_loss !== undefined) &&
+      entryPrice &&
+      stopLoss &&
+      Number(entryPrice) !== Number(stopLoss)
+    ) {
+      lotSize = estimateLotSize(cur.pair, Number(entryPrice), Number(stopLoss), Number(cur.risk_amount)).lotSize;
+    }
+
     const updated = await sql`
       UPDATE trades
       SET
@@ -122,6 +156,10 @@ export async function PATCH(req: NextRequest) {
         plan_respected = ${body.plan_respected ?? cur.plan_respected},
         entry_type = ${body.entry_type ?? cur.entry_type},
         swap_status = ${body.swap_status ?? cur.swap_status},
+        entry_price = ${entryPrice},
+        stop_loss = ${stopLoss},
+        take_profit = ${takeProfit},
+        lot_size = ${lotSize},
         result_r = ${resultR},
         result_pct = ${resultPct},
         checklist_json = ${body.checklist_json ? JSON.stringify(body.checklist_json) : JSON.stringify(cur.checklist_json)}::jsonb,

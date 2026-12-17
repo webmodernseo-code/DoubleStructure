@@ -8,6 +8,9 @@ const geistMono = Geist_Mono({ subsets: ["latin"], variable: "--font-geist-mono"
 export const metadata: Metadata = {
   title: "Double Structure — Terminal Swing Forex",
   description: "Pilote de risque, pipeline d'opportunités MT5, alertes email Resend et journal de trading Double Structure.",
+  icons: {
+    icon: "/icon.svg",
+  },
 };
 
 const themeInitScript = `

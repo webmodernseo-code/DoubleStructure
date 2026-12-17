@@ -158,39 +158,97 @@ export async function POST(req: NextRequest) {
       },
       body: JSON.stringify({
         model,
-        temperature: 0.3,
-        max_tokens: 1400,
+        temperature: 0.55,
+        max_tokens: 1800,
+        stream: true,
         messages: openAIMessages,
       }),
     });
 
-    const openaiJson = await openaiRes.json().catch(() => ({}));
-    if (!openaiRes.ok) {
+    if (!openaiRes.ok || !openaiRes.body) {
+      const openaiJson = await openaiRes.json().catch(() => ({}));
       const apiErr = openaiJson?.error?.message || `Erreur OpenAI (HTTP ${openaiRes.status})`;
       return NextResponse.json({ error: apiErr }, { status: 502 });
     }
 
-    const replyText =
-      openaiJson?.choices?.[0]?.message?.content?.trim() ||
-      "Je n'ai pas pu générer de réponse pour le moment.";
+    const encoder = new TextEncoder();
+    const decoder = new TextDecoder();
+    const reader = openaiRes.body.getReader();
 
-    const [savedAssistantMsg] = await sql`
-      INSERT INTO paco_messages (thread_id, role, content)
-      VALUES (${threadId}, 'assistant', ${replyText})
-      RETURNING id, thread_id, role, content, image_data_url, context_label, created_at
-    `;
+    const stream = new ReadableStream({
+      async start(controller) {
+        const sendEvent = (payload: Record<string, unknown>) => {
+          controller.enqueue(encoder.encode(`${JSON.stringify(payload)}\n`));
+        };
 
-    const [updatedThread] = await sql`
-      UPDATE paco_threads
-      SET updated_at = NOW()
-      WHERE id = ${threadId}
-      RETURNING id, title, created_at, updated_at
-    `;
+        sendEvent({ type: "meta", thread, userMessage: savedUserMsg });
 
-    return NextResponse.json({
-      thread: updatedThread,
-      userMessage: savedUserMsg,
-      assistantMessage: savedAssistantMsg,
+        let fullText = "";
+        let buffer = "";
+
+        try {
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            buffer += decoder.decode(value, { stream: true });
+            const lines = buffer.split("\n");
+            buffer = lines.pop() ?? "";
+
+            for (const rawLine of lines) {
+              const line = rawLine.trim();
+              if (!line.startsWith("data:")) continue;
+              const dataStr = line.slice(5).trim();
+              if (!dataStr || dataStr === "[DONE]") continue;
+              try {
+                const parsed = JSON.parse(dataStr);
+                const delta = parsed?.choices?.[0]?.delta?.content;
+                if (typeof delta === "string" && delta.length > 0) {
+                  fullText += delta;
+                  sendEvent({ type: "delta", text: delta });
+                }
+              } catch {
+                // Ignore partial JSON frames
+              }
+            }
+          }
+
+          const finalReply = fullText.trim() || "Je n'ai pas pu générer de réponse pour le moment.";
+
+          const [savedAssistantMsg] = await sql`
+            INSERT INTO paco_messages (thread_id, role, content)
+            VALUES (${threadId}, 'assistant', ${finalReply})
+            RETURNING id, thread_id, role, content, image_data_url, context_label, created_at
+          `;
+
+          const [updatedThread] = await sql`
+            UPDATE paco_threads
+            SET updated_at = NOW()
+            WHERE id = ${threadId}
+            RETURNING id, title, created_at, updated_at
+          `;
+
+          sendEvent({
+            type: "done",
+            thread: updatedThread,
+            assistantMessage: savedAssistantMsg,
+          });
+        } catch (err) {
+          sendEvent({
+            type: "error",
+            error: err instanceof Error ? err.message : "Erreur pendant la réponse de Paco",
+          });
+        } finally {
+          controller.close();
+        }
+      },
+    });
+
+    return new Response(stream, {
+      headers: {
+        "Content-Type": "application/x-ndjson; charset=utf-8",
+        "Cache-Control": "no-cache, no-transform",
+        Connection: "keep-alive",
+      },
     });
   } catch (err) {
     return NextResponse.json(

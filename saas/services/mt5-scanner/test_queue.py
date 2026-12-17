@@ -27,10 +27,15 @@ def make_mt5_mock():
     mt.ORDER_FILLING_RETURN = 2
     mt.ORDER_TYPE_BUY = 0
     mt.ORDER_TYPE_SELL = 1
+    mt.POSITION_TYPE_BUY = 0
+    mt.POSITION_TYPE_SELL = 1
+    mt.DEAL_ENTRY_OUT = 1
     mt.TRADE_ACTION_DEAL = 1
+    mt.TRADE_ACTION_SLTP = 6
     mt.ORDER_TIME_GTC = 0
     mt.TRADE_RETCODE_DONE = 10009
     mt.TRADE_RETCODE_DONE_PARTIAL = 10010
+    mt.TRADE_RETCODE_NO_CHANGES = 10025
     mt.initialize.return_value = True
     mt.symbol_info.return_value = SimpleNamespace(
         visible=True, volume_min=0.01, volume_max=100, volume_step=0.01, filling_mode=2
@@ -240,6 +245,61 @@ class QueueTests(unittest.TestCase):
             {"id": 1, "status": "executed", "mt5_ticket": 111},
             {"id": 2, "status": "executed", "mt5_ticket": 222},
         ])
+
+    def test_modify_sltp_on_open_position(self):
+        mod_order = dict(
+            id=5,
+            mt5_account_id=10,
+            action_type="modify_sltp",
+            target_ticket=777001,
+            pair="EUR/USD",
+            direction="Achat",
+            lot_size=0.1,
+            stop_loss=1.1005,
+            take_profit=1.1300,
+        )
+        self.api.get.return_value.json.return_value = {"orders": [mod_order]}
+        self.api.patch.return_value.json.return_value = {"order": mod_order}
+        self.mt.positions_get.return_value = [SimpleNamespace(ticket=777001, symbol="EURUSD", type=0, volume=0.1)]
+        self.process()
+        self.mt.order_send.assert_called_once()
+        sent_req = self.mt.order_send.call_args.args[0]
+        self.assertEqual(sent_req["action"], self.mt.TRADE_ACTION_SLTP)
+        self.assertEqual(sent_req["position"], 777001)
+        self.assertEqual(sent_req["sl"], 1.1005)
+        self.assertEqual(sent_req["tp"], 1.1300)
+        self.assertEqual(self.api.patch.call_args.kwargs["json"]["status"], "executed")
+
+    def test_close_open_position_and_report_profit(self):
+        close_order = dict(
+            id=6,
+            mt5_account_id=10,
+            action_type="close",
+            target_ticket=777002,
+            pair="EUR/USD",
+            direction="Achat",
+            lot_size=0.1,
+            stop_loss=1.09,
+            take_profit=1.125,
+        )
+        self.api.get.return_value.json.return_value = {"orders": [close_order]}
+        self.api.patch.return_value.json.return_value = {"order": close_order}
+        self.mt.positions_get.return_value = [
+            SimpleNamespace(ticket=777002, symbol="EURUSD", type=0, volume=0.1, profit=310.0, swap=-2.5)
+        ]
+        self.mt.history_deals_get.return_value = [
+            SimpleNamespace(entry=0, profit=0.0, swap=0.0, commission=-1.0),
+            SimpleNamespace(entry=1, profit=315.5, swap=-2.5, commission=-1.0),
+        ]
+        self.process()
+        self.mt.order_send.assert_called_once()
+        sent_req = self.mt.order_send.call_args.args[0]
+        self.assertEqual(sent_req["action"], self.mt.TRADE_ACTION_DEAL)
+        self.assertEqual(sent_req["position"], 777002)
+        self.assertEqual(sent_req["type"], self.mt.ORDER_TYPE_SELL)
+        payload = self.api.patch.call_args.kwargs["json"]
+        self.assertEqual(payload["status"], "executed")
+        self.assertEqual(payload["closed_profit_eur"], 311.0)
 
 
 class AccountChecksTests(unittest.TestCase):

@@ -1,19 +1,113 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   BookMarked,
-  Bot,
   Check,
   ImagePlus,
   MessageSquare,
   Plus,
   Send,
-  Sparkles,
   Trash2,
   X,
 } from "lucide-react";
 import type { PacoKnowledgeRow, PacoMessageRow, PacoThreadRow } from "@/lib/paco";
+import { PacoNavIcon } from "./PremiumIcons";
+
+function renderInlineFormatting(text: string): ReactNode[] {
+  const parts: ReactNode[] = [];
+  const regex = /(\*\*[^*]+\*\*|`[^`]+`|\*[^*]+\*)/g;
+  let lastIndex = 0;
+  let match: RegExpExecArray | null;
+  let key = 0;
+
+  while ((match = regex.exec(text)) !== null) {
+    if (match.index > lastIndex) {
+      parts.push(text.slice(lastIndex, match.index));
+    }
+    const token = match[0];
+    if (token.startsWith("**") && token.endsWith("**")) {
+      parts.push(
+        <strong key={key++} className="font-semibold text-inherit">
+          {token.slice(2, -2)}
+        </strong>
+      );
+    } else if (token.startsWith("`") && token.endsWith("`")) {
+      parts.push(
+        <code
+          key={key++}
+          className="rounded px-1.5 py-0.5 text-[12.5px] font-mono bg-black/25 border border-white/10"
+        >
+          {token.slice(1, -1)}
+        </code>
+      );
+    } else if (token.startsWith("*") && token.endsWith("*")) {
+      parts.push(
+        <em key={key++} className="italic opacity-95">
+          {token.slice(1, -1)}
+        </em>
+      );
+    }
+    lastIndex = match.index + token.length;
+  }
+  if (lastIndex < text.length) {
+    parts.push(text.slice(lastIndex));
+  }
+  return parts;
+}
+
+function FormattedMessage({ content }: { content: string }) {
+  const lines = content.replace(/\r\n/g, "\n").split("\n");
+  const blocks: ReactNode[] = [];
+  let listItems: string[] = [];
+  let key = 0;
+
+  const flushList = () => {
+    if (listItems.length === 0) return;
+    blocks.push(
+      <ul key={key++} className="space-y-1.5 pl-4 list-disc marker:text-[var(--brand-primary)]">
+        {listItems.map((item, idx) => (
+          <li key={idx} className="leading-[1.6]">
+            {renderInlineFormatting(item)}
+          </li>
+        ))}
+      </ul>
+    );
+    listItems = [];
+  };
+
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (!line) {
+      flushList();
+      continue;
+    }
+    const headingMatch = line.match(/^#{1,4}\s+(.+)$/);
+    if (headingMatch) {
+      flushList();
+      blocks.push(
+        <p key={key++} className="pt-1.5 text-[14px] font-semibold tracking-[-0.01em]">
+          {renderInlineFormatting(headingMatch[1])}
+        </p>
+      );
+      continue;
+    }
+    const bulletMatch = line.match(/^[-•*]\s+(.+)$/) || line.match(/^\d+\.\s+(.+)$/);
+    if (bulletMatch) {
+      listItems.push(bulletMatch[1]);
+      continue;
+    }
+    flushList();
+    blocks.push(
+      <p key={key++} className="leading-[1.65]">
+        {renderInlineFormatting(line)}
+      </p>
+    );
+  }
+  flushList();
+
+  return <div className="space-y-2.5 text-[14px]">{blocks}</div>;
+}
 
 export interface PacoDraftPayload {
   message: string;
@@ -86,6 +180,7 @@ export function PacoView({ draft, onDraftConsumed, onNotify }: PacoViewProps) {
   const [attachedImage, setAttachedImage] = useState<string | null>(null);
   const [contextLabel, setContextLabel] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
+  const [streamingText, setStreamingText] = useState("");
   const [loadingThreads, setLoadingThreads] = useState(true);
   const [previewImg, setPreviewImg] = useState<string | null>(null);
 
@@ -96,6 +191,10 @@ export function PacoView({ draft, onDraftConsumed, onNotify }: PacoViewProps) {
 
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const streamBufferRef = useRef<string>("");
+  const displayedLenRef = useRef<number>(0);
+  const streamDoneRef = useRef<boolean>(false);
+  const finalPayloadRef = useRef<{ thread: PacoThreadRow; assistantMessage: PacoMessageRow } | null>(null);
 
   const loadThreads = async (selectId?: number | null) => {
     try {
@@ -152,7 +251,7 @@ export function PacoView({ draft, onDraftConsumed, onNotify }: PacoViewProps) {
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [messages, sending]);
+  }, [messages, sending, streamingText]);
 
   const selectThread = async (id: number) => {
     setActiveThreadId(id);
@@ -206,11 +305,60 @@ export function PacoView({ draft, onDraftConsumed, onNotify }: PacoViewProps) {
     if (sending) return;
 
     setSending(true);
+    setStreamingText("");
+    streamBufferRef.current = "";
+    displayedLenRef.current = 0;
+    streamDoneRef.current = false;
+    finalPayloadRef.current = null;
+
     const pendingImg = attachedImage;
     const pendingCtx = contextLabel;
     if (!overrideText) setInput("");
     setAttachedImage(null);
     setContextLabel(null);
+
+    const tempUserId = -Date.now();
+    const optimisticUserMsg: PacoMessageRow = {
+      id: tempUserId,
+      thread_id: activeThreadId ?? 0,
+      role: "user",
+      content: text || "Analyse cette capture de graphique selon ma stratégie Double Structure.",
+      image_data_url: pendingImg,
+      context_label: pendingCtx,
+      created_at: new Date().toISOString(),
+    };
+    setMessages((prev) => [...prev, optimisticUserMsg]);
+
+    // Smooth ChatGPT-like human typing cadence (~2-3 chars every 24ms)
+    let finishedPromiseResolve: (() => void) | null = null;
+    const typingFinished = new Promise<void>((resolve) => {
+      finishedPromiseResolve = resolve;
+    });
+
+    const typer = window.setInterval(() => {
+      const full = streamBufferRef.current;
+      const cur = displayedLenRef.current;
+      if (cur < full.length) {
+        const remaining = full.length - cur;
+        const step = remaining > 240 ? 5 : remaining > 100 ? 3 : 2;
+        const nextLen = Math.min(full.length, cur + step);
+        displayedLenRef.current = nextLen;
+        setStreamingText(full.slice(0, nextLen));
+      } else if (streamDoneRef.current) {
+        window.clearInterval(typer);
+        const finalData = finalPayloadRef.current;
+        if (finalData) {
+          setActiveThreadId(Number(finalData.thread.id));
+          setThreads((prev) => [
+            finalData.thread,
+            ...prev.filter((x) => Number(x.id) !== Number(finalData.thread.id)),
+          ]);
+          setMessages((prev) => [...prev, finalData.assistantMessage]);
+        }
+        setStreamingText("");
+        finishedPromiseResolve?.();
+      }
+    }, 24);
 
     try {
       const res = await fetch("/api/paco/chat", {
@@ -223,22 +371,60 @@ export function PacoView({ draft, onDraftConsumed, onNotify }: PacoViewProps) {
           context_label: pendingCtx,
         }),
       });
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error || "Erreur de réponse Paco");
 
-      const updatedThread = json.thread as PacoThreadRow;
-      setActiveThreadId(Number(updatedThread.id));
-      setThreads((prev) => [
-        updatedThread,
-        ...prev.filter((t) => Number(t.id) !== Number(updatedThread.id)),
-      ]);
-      setMessages((prev) => [...prev, json.userMessage, json.assistantMessage]);
+      if (!res.ok || !res.body) {
+        const json = await res.json().catch(() => ({}));
+        throw new Error(json.error || "Erreur de réponse Paco");
+      }
+
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split("\n");
+        buffer = lines.pop() ?? "";
+
+        for (const rawLine of lines) {
+          const line = rawLine.trim();
+          if (!line) continue;
+          const evt = JSON.parse(line);
+          if (evt.type === "meta") {
+            const t = evt.thread as PacoThreadRow;
+            setActiveThreadId(Number(t.id));
+            setThreads((prev) => [t, ...prev.filter((x) => Number(x.id) !== Number(t.id))]);
+            setMessages((prev) =>
+              prev.map((m) => (m.id === tempUserId ? (evt.userMessage as PacoMessageRow) : m))
+            );
+          } else if (evt.type === "delta" && typeof evt.text === "string") {
+            streamBufferRef.current += evt.text;
+          } else if (evt.type === "done") {
+            finalPayloadRef.current = {
+              thread: evt.thread as PacoThreadRow,
+              assistantMessage: evt.assistantMessage as PacoMessageRow,
+            };
+            streamDoneRef.current = true;
+          } else if (evt.type === "error") {
+            throw new Error(evt.error || "Erreur pendant la réponse de Paco");
+          }
+        }
+      }
+
+      streamDoneRef.current = true;
+      await typingFinished;
     } catch (e) {
+      window.clearInterval(typer);
+      setMessages((prev) => prev.filter((m) => m.id !== tempUserId));
+      setStreamingText("");
       if (!overrideText) setInput(text);
       setAttachedImage(pendingImg);
       setContextLabel(pendingCtx);
       onNotify?.("err", e instanceof Error ? e.message : "Erreur Paco");
     } finally {
+      window.clearInterval(typer);
       setSending(false);
     }
   };
@@ -409,8 +595,8 @@ export function PacoView({ draft, onDraftConsumed, onNotify }: PacoViewProps) {
             <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-4">
               {messages.length === 0 ? (
                 <div className="h-full flex flex-col items-center justify-center text-center max-w-md mx-auto py-8 space-y-4">
-                  <div className="inline-flex size-11 items-center justify-center rounded-[12px] border border-[var(--border-control)] bg-[var(--surface-inset)] text-[var(--foreground)]">
-                    <Bot className="size-5" />
+                  <div className="inline-flex size-11 items-center justify-center rounded-[12px] border border-[var(--border-control)] bg-[var(--surface-inset)] text-[var(--brand-primary)]">
+                    <PacoNavIcon active className="size-5" />
                   </div>
                   <div className="space-y-1">
                     <h2 className="text-[15px] font-semibold text-[var(--foreground)]">Paco · Copilote Double Structure</h2>
@@ -435,41 +621,78 @@ export function PacoView({ draft, onDraftConsumed, onNotify }: PacoViewProps) {
               ) : (
                 messages.map((msg) => {
                   const isUser = msg.role === "user";
+                  const timeLabel = msg.created_at
+                    ? new Date(msg.created_at).toLocaleTimeString("fr-FR", {
+                        hour: "2-digit",
+                        minute: "2-digit",
+                      })
+                    : "";
                   return (
-                    <div key={msg.id} className={`flex ${isUser ? "justify-end" : "justify-start"}`}>
+                    <div
+                      key={msg.id}
+                      className={`flex items-end gap-2.5 ${isUser ? "justify-end" : "justify-start"}`}
+                    >
+                      {!isUser && (
+                        <div
+                          aria-hidden="true"
+                          className="mb-0.5 inline-flex size-7 shrink-0 items-center justify-center rounded-full border border-[#007F5F]/40 bg-[#007F5F]/15 text-[11.5px] font-semibold text-[#34D399]"
+                        >
+                          P
+                        </div>
+                      )}
+
                       <div
-                        className={`max-w-[88%] sm:max-w-[80%] rounded-[12px] px-4 py-3 text-[13px] leading-relaxed space-y-2 border ${
+                        className={`max-w-[85%] sm:max-w-[76%] px-4 py-3 space-y-2 border shadow-2xs ${
                           isUser
-                            ? "bg-[var(--surface-selected)] border-[var(--border-control)] text-[var(--foreground)]"
-                            : "bg-[var(--sidebar)] border-[var(--border)] text-[var(--foreground)]"
+                            ? "rounded-[18px] rounded-br-[4px] bg-[#0B3B2D] border-[#15614A] text-[#F1FAF6]"
+                            : "rounded-[18px] rounded-bl-[4px] bg-[var(--surface-inset)] border-[var(--border-control)] text-[var(--foreground)]"
                         }`}
                       >
-                        <div className="flex items-center justify-between gap-3 text-[11px] font-mono text-[var(--text-muted)]">
-                          <span className="inline-flex items-center gap-1.5">
-                            {!isUser && <Sparkles className="size-3 text-[var(--brand-primary)]" />}
-                            <span>{isUser ? "Toi" : "Paco"}</span>
-                          </span>
-                          {msg.context_label && (
-                            <span className="px-1.5 py-0.5 rounded bg-[var(--surface-inset)] border border-[var(--border)] text-[10.5px]">
-                              {msg.context_label}
-                            </span>
-                          )}
-                        </div>
+                        {(!isUser || msg.context_label) && (
+                          <div className="flex items-center justify-between gap-3 text-[11.5px]">
+                            {!isUser && (
+                              <span className="font-semibold text-[var(--brand-text)]">Paco</span>
+                            )}
+                            {msg.context_label && (
+                              <span
+                                className={`px-2 py-0.5 rounded-full text-[10.5px] font-mono ${
+                                  isUser
+                                    ? "bg-black/25 text-[#A7F3D0] border border-white/10"
+                                    : "bg-[var(--surface)] text-[var(--text-secondary)] border border-[var(--border)]"
+                                }`}
+                              >
+                                {msg.context_label}
+                              </span>
+                            )}
+                          </div>
+                        )}
+
                         {msg.image_data_url && (
                           <button
                             type="button"
                             onClick={() => setPreviewImg(msg.image_data_url)}
-                            className="block overflow-hidden rounded-[8px] border border-[var(--border)] cursor-zoom-in"
+                            className="block overflow-hidden rounded-[10px] border border-white/15 cursor-zoom-in"
                           >
                             {/* eslint-disable-next-line @next/next/no-img-element */}
                             <img
                               src={msg.image_data_url}
                               alt="Capture graphique"
-                              className="max-h-56 w-auto object-contain bg-[var(--background)]"
+                              className="max-h-60 w-auto object-contain bg-black/30"
                             />
                           </button>
                         )}
-                        <div className="whitespace-pre-wrap break-words">{msg.content}</div>
+
+                        <FormattedMessage content={msg.content} />
+
+                        {timeLabel && (
+                          <div
+                            className={`text-right text-[10.5px] font-mono ${
+                              isUser ? "text-[#A7F3D0]/75" : "text-[var(--text-muted)]"
+                            }`}
+                          >
+                            {timeLabel}
+                          </div>
+                        )}
                       </div>
                     </div>
                   );
@@ -477,10 +700,33 @@ export function PacoView({ draft, onDraftConsumed, onNotify }: PacoViewProps) {
               )}
 
               {sending && (
-                <div className="flex justify-start">
-                  <div className="rounded-[12px] border border-[var(--border)] bg-[var(--sidebar)] px-4 py-3 text-[12.5px] text-[var(--text-muted)] inline-flex items-center gap-2">
-                    <Sparkles className="size-3.5 text-[var(--brand-primary)] animate-pulse" />
-                    Paco analyse selon Double Structure…
+                <div className="flex items-end gap-2.5 justify-start">
+                  <div
+                    aria-hidden="true"
+                    className="mb-0.5 inline-flex size-7 shrink-0 items-center justify-center rounded-full border border-[#007F5F]/40 bg-[#007F5F]/15 text-[11.5px] font-semibold text-[#34D399]"
+                  >
+                    P
+                  </div>
+                  <div className="max-w-[85%] sm:max-w-[76%] rounded-[18px] rounded-bl-[4px] border border-[var(--border-control)] bg-[var(--surface-inset)] px-4 py-3 text-[var(--foreground)] space-y-2 shadow-2xs">
+                    <div className="flex items-center gap-2 text-[11.5px]">
+                      <span className="font-semibold text-[var(--brand-text)]">Paco</span>
+                      <span className="text-[var(--text-muted)] text-[11px]">écrit…</span>
+                    </div>
+                    {streamingText ? (
+                      <div className="space-y-1">
+                        <FormattedMessage content={streamingText} />
+                        <span
+                          aria-hidden="true"
+                          className="inline-block h-3.5 w-1.5 align-middle rounded-xs bg-[var(--brand-primary)] animate-pulse"
+                        />
+                      </div>
+                    ) : (
+                      <div className="flex items-center gap-1.5 py-1">
+                        <span className="size-1.5 rounded-full bg-[var(--brand-primary)] animate-bounce [animation-delay:-0.25s]" />
+                        <span className="size-1.5 rounded-full bg-[var(--brand-primary)] animate-bounce [animation-delay:-0.12s]" />
+                        <span className="size-1.5 rounded-full bg-[var(--brand-primary)] animate-bounce" />
+                      </div>
+                    )}
                   </div>
                 </div>
               )}
@@ -568,7 +814,7 @@ export function PacoView({ draft, onDraftConsumed, onNotify }: PacoViewProps) {
                     }
                   }}
                   placeholder="Pose ta question à Paco ou colle une capture graphique (Ctrl+V)..."
-                  className="flex-1 resize-none rounded-[9px] border border-[var(--border-control)] bg-[var(--input-bg)] px-3 py-2 text-[13px] text-[var(--foreground)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--foreground)] transition"
+                  className="flex-1 resize-none rounded-[9px] border border-[var(--border-control)] bg-[var(--input-bg)] px-3 py-2 text-[13px] text-[var(--foreground)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--brand-primary)] transition"
                 />
                 <button
                   type="button"
@@ -602,7 +848,7 @@ export function PacoView({ draft, onDraftConsumed, onNotify }: PacoViewProps) {
                     value={kTitle}
                     onChange={(e) => setKTitle(e.target.value)}
                     placeholder="Ex. Gestion du mercredi (triple swap)"
-                    className="w-full h-10 rounded-[9px] border border-[var(--border-control)] bg-[var(--input-bg)] px-3 text-[13px] text-[var(--foreground)] focus:outline-none focus:border-[var(--foreground)]"
+                    className="w-full h-10 rounded-[9px] border border-[var(--border-control)] bg-[var(--input-bg)] px-3 text-[13px] text-[var(--foreground)] focus:outline-none focus:border-[var(--brand-primary)]"
                   />
                 </div>
                 <div>
@@ -610,7 +856,7 @@ export function PacoView({ draft, onDraftConsumed, onNotify }: PacoViewProps) {
                   <select
                     value={kCategory}
                     onChange={(e) => setKCategory(e.target.value)}
-                    className="w-full h-10 rounded-[9px] border border-[var(--border-control)] bg-[var(--input-bg)] px-3 text-[13px] text-[var(--foreground)] focus:outline-none focus:border-[var(--foreground)]"
+                    className="w-full h-10 rounded-[9px] border border-[var(--border-control)] bg-[var(--input-bg)] px-3 text-[13px] text-[var(--foreground)] focus:outline-none focus:border-[var(--brand-primary)]"
                   >
                     {KNOWLEDGE_CATEGORIES.map((c) => (
                       <option key={c} value={c}>
@@ -630,7 +876,7 @@ export function PacoView({ draft, onDraftConsumed, onNotify }: PacoViewProps) {
                   value={kContent}
                   onChange={(e) => setKContent(e.target.value)}
                   placeholder="Décris précisément ce que Paco doit savoir et appliquer lors de tes futures analyses..."
-                  className="w-full rounded-[9px] border border-[var(--border-control)] bg-[var(--input-bg)] p-3 text-[13px] text-[var(--foreground)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--foreground)]"
+                  className="w-full rounded-[9px] border border-[var(--border-control)] bg-[var(--input-bg)] p-3 text-[13px] text-[var(--foreground)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--brand-primary)]"
                 />
               </div>
 

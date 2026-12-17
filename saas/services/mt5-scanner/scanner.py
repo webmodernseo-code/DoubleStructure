@@ -432,6 +432,93 @@ def process_mt5_order_queue():
             if int(order.get("mt5_account_id") or 0) != int(expected["id"]):
                 transition("failed", error_message="Le compte choisi ne correspond plus à la demande.")
                 continue
+
+            action_type = order.get("action_type") or "open"
+
+            # --- ACTION: MODIFY SL/TP ON AN EXISTING OPEN POSITION ---
+            if action_type == "modify_sltp":
+                target_ticket = int(order.get("target_ticket") or 0)
+                if target_ticket <= 0:
+                    transition("failed", error_message="Ticket MT5 manquant pour la modification.")
+                    continue
+                positions = mt5.positions_get(ticket=target_ticket)
+                if not positions:
+                    transition("failed", error_message=f"Position MT5 #{target_ticket} introuvable ou déjà clôturée.")
+                    continue
+                pos = positions[0]
+                current = mt5.account_info()
+                if not is_matching_mt5_account(current, expected):
+                    transition("failed", error_message="Le compte MT5 actif a changé depuis la vérification.")
+                    continue
+                req = {
+                    "action": mt5.TRADE_ACTION_SLTP,
+                    "position": target_ticket,
+                    "symbol": pos.symbol,
+                    "sl": float(order["stop_loss"]),
+                    "tp": float(order["take_profit"]),
+                }
+                result = mt5.order_send(req)
+                no_changes = getattr(mt5, "TRADE_RETCODE_NO_CHANGES", 10025)
+                if result is not None and result.retcode in (mt5.TRADE_RETCODE_DONE, mt5.TRADE_RETCODE_DONE_PARTIAL, no_changes):
+                    print(f"[MT5] SL/TP modifié sur #{target_ticket} ({pos.symbol}).")
+                    transition("executed", mt5_ticket=target_ticket)
+                else:
+                    transition("failed", error_message="MT5 a refusé la modification SL/TP (vérifie la distance minimale du courtier).")
+                continue
+
+            # --- ACTION: CLOSE AN EXISTING OPEN POSITION ---
+            if action_type == "close":
+                target_ticket = int(order.get("target_ticket") or 0)
+                if target_ticket <= 0:
+                    transition("failed", error_message="Ticket MT5 manquant pour la clôture.")
+                    continue
+                positions = mt5.positions_get(ticket=target_ticket)
+                if not positions:
+                    transition("failed", error_message=f"Position MT5 #{target_ticket} introuvable ou déjà clôturée.")
+                    continue
+                pos = positions[0]
+                info = mt5.symbol_info(pos.symbol)
+                tick = mt5.symbol_info_tick(pos.symbol)
+                if not info or not tick:
+                    transition("failed", error_message="Cotation indisponible pour clôturer la position.")
+                    continue
+                is_pos_buy = pos.type == getattr(mt5, "POSITION_TYPE_BUY", 0)
+                close_type = mt5.ORDER_TYPE_SELL if is_pos_buy else mt5.ORDER_TYPE_BUY
+                close_price = tick.bid if is_pos_buy else tick.ask
+                current = mt5.account_info()
+                if not is_matching_mt5_account(current, expected):
+                    transition("failed", error_message="Le compte MT5 actif a changé depuis la vérification.")
+                    continue
+                req = {
+                    "action": mt5.TRADE_ACTION_DEAL,
+                    "position": target_ticket,
+                    "symbol": pos.symbol,
+                    "volume": float(pos.volume),
+                    "type": close_type,
+                    "price": close_price,
+                    "deviation": 20,
+                    "magic": 202612,
+                    "comment": "DoubleStructure cloture",
+                    "type_time": mt5.ORDER_TIME_GTC,
+                    "type_filling": (
+                        mt5.ORDER_FILLING_IOC if info.filling_mode & mt5.SYMBOL_FILLING_IOC
+                        else mt5.ORDER_FILLING_FOK if info.filling_mode & mt5.SYMBOL_FILLING_FOK
+                        else mt5.ORDER_FILLING_RETURN
+                    ),
+                }
+                result = mt5.order_send(req)
+                if result is not None and result.retcode in (mt5.TRADE_RETCODE_DONE, mt5.TRADE_RETCODE_DONE_PARTIAL):
+                    deals = mt5.history_deals_get(position=target_ticket) or []
+                    if deals:
+                        real_profit = sum(float(getattr(d, "profit", 0) or 0) + float(getattr(d, "swap", 0) or 0) + float(getattr(d, "commission", 0) or 0) for d in deals)
+                    else:
+                        real_profit = float(getattr(pos, "profit", 0) or 0) + float(getattr(pos, "swap", 0) or 0)
+                    print(f"[MT5] Position #{target_ticket} clôturée ({pos.symbol}) : {round(real_profit, 2)} EUR.")
+                    transition("executed", mt5_ticket=target_ticket, closed_profit_eur=round(real_profit, 2))
+                else:
+                    transition("failed", error_message="MT5 a refusé la clôture de la position.")
+                continue
+
             if not is_valid_paris_window(datetime.now(PARIS_TZ)):
                 transition("failed", error_message="Hors horaires autorisés ou mois exclu")
                 continue
@@ -543,16 +630,87 @@ def process_mt5_order_queue():
         mt5.shutdown()
 
 
+def sync_closed_mt5_positions():
+    """Détecte les positions MT5 clôturées (TP/SL touché) et remonte le vrai résultat dans le Journal."""
+    if mt5 is None:
+        return
+    try:
+        resp = requests.get(
+            f"{SAAS_API_URL}/api/mt5/orders",
+            params={"open_positions": "1"},
+            headers={"x-scanner-key": SCANNER_API_KEY},
+            timeout=15,
+        )
+        if resp.status_code != 200:
+            return
+        open_trades = resp.json().get("trades", [])
+        if not open_trades:
+            return
+    except Exception:
+        return
+
+    by_account = {}
+    for t in open_trades:
+        acc_id = int(t.get("mt5_account_id") or 0)
+        if acc_id > 0 and t.get("mt5_ticket"):
+            by_account.setdefault(acc_id, []).append(t)
+
+    for acc_id, acc_trades in by_account.items():
+        try:
+            expected = get_mt5_account_credentials(acc_id)
+            if not initialize_mt5(expected):
+                continue
+            account = mt5.account_info()
+            if not is_matching_mt5_account(account, expected):
+                continue
+            for t in acc_trades:
+                ticket = int(t["mt5_ticket"])
+                live_pos = mt5.positions_get(ticket=ticket)
+                if live_pos:
+                    continue
+                deals = mt5.history_deals_get(position=ticket) or []
+                has_close = any(int(getattr(d, "entry", -1)) == getattr(mt5, "DEAL_ENTRY_OUT", 1) for d in deals)
+                if not has_close:
+                    continue
+                total_profit = sum(
+                    float(getattr(d, "profit", 0) or 0)
+                    + float(getattr(d, "swap", 0) or 0)
+                    + float(getattr(d, "commission", 0) or 0)
+                    for d in deals
+                )
+                requests.patch(
+                    f"{SAAS_API_URL}/api/mt5/orders",
+                    json={
+                        "action_type": "sync_close",
+                        "trade_id": int(t["id"]),
+                        "closed_profit_eur": round(total_profit, 2),
+                    },
+                    headers={"x-scanner-key": SCANNER_API_KEY},
+                    timeout=15,
+                )
+                print(f"[MT5] Clôture détectée sur #{ticket} -> synchro Journal ({round(total_profit, 2)} EUR).")
+        except Exception:
+            pass
+        finally:
+            mt5.shutdown()
+
+
 if __name__ == "__main__":
     verify_worker_dependencies()
     print(f"Worker MT5 Double Structure démarré (intervalle : {DEFAULT_INTERVAL_HOURS}h -> {SAAS_API_URL})")
     print(f"Exécution des ordres MT5 : {'ACTIVÉE' if MT5_ORDERS_ENABLED else 'DÉSACTIVÉE (mode scan uniquement)'}")
     last_scan_ts = 0.0
+    last_sync_ts = 0.0
     while True:
         try:
             process_mt5_account_checks()
-            # 1) Vérifie la file d'ordres MT5 toutes les 10s (sync quasi instantanée vers MT5 mobile)
+            # 1) Vérifie la file d'ordres MT5 toutes les 10s (ouverture, modif SL/TP, clôture)
             process_mt5_order_queue()
+
+            # 2) Synchronise les TP/SL touchés sur MT5 toutes les 60s
+            if time.time() - last_sync_ts >= 60:
+                sync_closed_mt5_positions()
+                last_sync_ts = time.time()
 
             # 2) Lance le scan 28 paires toutes les X heures
             interval_h = DEFAULT_INTERVAL_HOURS

@@ -36,6 +36,16 @@ import {
 import { TradingViewChart } from "./TradingViewChart";
 import { AnalyticsView } from "./AnalyticsView";
 import { CustomSelect } from "./CustomSelect";
+import { BrandLogo } from "./BrandLogo";
+import {
+  ChartsNavIcon,
+  DashboardNavIcon,
+  JournalNavIcon,
+  PacoNavIcon,
+  PipelineNavIcon,
+  SettingsNavIcon,
+  type NavIconProps,
+} from "./PremiumIcons";
 import { PacoView, type PacoDraftPayload } from "./PacoView";
 import { CHECKLIST_12_ITEMS, FOREX_28_PAIRS, S2_TYPES, TIMEFRAMES } from "@/lib/constants";
 import { estimateLotSize, type AccountSettings, type RiskSummary, type TradeRow } from "@/lib/risk";
@@ -134,7 +144,7 @@ function DemoAccount() {
   </div>;
 }
 
-type TabKey = "pilote" | "pipeline" | "journal" | "paco" | "settings";
+type TabKey = "pilote" | "pipeline" | "charts" | "journal" | "paco" | "settings";
 
 function formatEur(val: number): string {
   return new Intl.NumberFormat("fr-FR", {
@@ -164,15 +174,8 @@ function SidebarToggleSvg({ className = "size-[18px]" }: { className?: string })
 
 function BrandMark() {
   return (
-    <span className="relative inline-flex size-7 shrink-0 items-center justify-center rounded-[8px] border border-[var(--border-control)] bg-[var(--surface-inset)] text-[var(--foreground)]">
-      <svg aria-hidden="true" viewBox="0 0 24 24" className="size-4" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-        <path d="M4 17l5-5 4 4 7-9" />
-        <path d="M15 7h5v5" />
-      </svg>
-      <span
-        aria-hidden="true"
-        className="absolute -top-0.5 -right-0.5 size-1.5 rounded-full bg-[var(--brand-primary)]"
-      />
+    <span className="inline-flex size-8 shrink-0 items-center justify-center">
+      <BrandLogo className="size-8" />
     </span>
   );
 }
@@ -228,6 +231,15 @@ export function DashboardApp({ initialData }: { initialData: DashboardData }) {
   const [newTradeS2, setNewTradeS2] = useState<string>("Consolidation");
   const [newTradeFound, setNewTradeFound] = useState<string>("Structure détachée");
   const [newTradeEntryType, setNewTradeEntryType] = useState<"Cassure directe" | "Pullback">("Cassure directe");
+  const [newTradeStatus, setNewTradeStatus] = useState<"Observation" | "En cours" | "Take profit">("En cours");
+  const [newTradeEntryPrice, setNewTradeEntryPrice] = useState<string>("");
+  const [newTradeStopLoss, setNewTradeStopLoss] = useState<string>("");
+  const [newTradeTakeProfit, setNewTradeTakeProfit] = useState<string>("");
+  const [newTradeImg, setNewTradeImg] = useState<string | null>(null);
+  const [tradeStatusFilter, setTradeStatusFilter] = useState<"Tous" | "En cours" | "Observation" | "Clôturés">("Tous");
+  const [tradeLevelsDraft, setTradeLevelsDraft] = useState<Record<number, { entry: string; sl: string; tp: string }>>({});
+  const [chartPair, setChartPair] = useState<string>(initialData.opportunities[0]?.pair || "EUR/USD");
+  const [chartTf, setChartTf] = useState<string>(initialData.opportunities[0]?.timeframe || "H1");
 
   useEffect(() => {
     const attr = document.documentElement.getAttribute("data-theme");
@@ -280,6 +292,12 @@ export function DashboardApp({ initialData }: { initialData: DashboardData }) {
   const askPaco = (payload: PacoDraftPayload) => {
     setPacoDraft(payload);
     setTab("paco");
+  };
+
+  const openChartTab = (pair: string, timeframe: string) => {
+    setChartPair(pair);
+    setChartTf(timeframe);
+    setTab("charts");
   };
 
   const loadMt5Accounts = async () => {
@@ -446,9 +464,41 @@ export function DashboardApp({ initialData }: { initialData: DashboardData }) {
     }
   };
 
+  const pasteImageFromClipboard = async (onImage: (dataUrl: string, file?: File) => void) => {
+    try {
+      if (!navigator.clipboard?.read) {
+        notify("err", "Utilise Ctrl+V directement dans le formulaire pour coller ta capture.");
+        return;
+      }
+      const items = await navigator.clipboard.read();
+      for (const item of items) {
+        const imgType = item.types.find((t) => t.startsWith("image/"));
+        if (imgType) {
+          const blob = await item.getType(imgType);
+          const file = new File([blob], "capture.png", { type: imgType });
+          const reader = new FileReader();
+          reader.onload = () => onImage(String(reader.result), file);
+          reader.readAsDataURL(blob);
+          return;
+        }
+      }
+      notify("err", "Aucune image dans ton presse-papiers. Fais d'abord une capture (Win+Shift+S ou Copier sur TradingView).");
+    } catch {
+      notify("err", "Autorise l'accès au presse-papiers ou appuie directement sur Ctrl+V.");
+    }
+  };
+
   const createManualTrade = async () => {
     setBusy("create-trade");
     try {
+      const entryNum = newTradeEntryPrice.trim() ? Number(newTradeEntryPrice.replace(",", ".")) : null;
+      const slNum = newTradeStopLoss.trim() ? Number(newTradeStopLoss.replace(",", ".")) : null;
+      const tpNum = newTradeTakeProfit.trim() ? Number(newTradeTakeProfit.replace(",", ".")) : null;
+      const calc =
+        entryNum && slNum && entryNum !== slNum
+          ? estimateLotSize(newTradePair, entryNum, slNum, data.risk.currentRiskAmount)
+          : null;
+
       const res = await fetch("/api/trades", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -460,12 +510,22 @@ export function DashboardApp({ initialData }: { initialData: DashboardData }) {
           structure_2: newTradeS2,
           foundation: newTradeFound,
           entry_type: newTradeEntryType,
-          status: "En cours",
+          entry_price: entryNum,
+          stop_loss: slNum,
+          take_profit: tpNum,
+          lot_size: calc?.lotSize ?? null,
+          img_entry: newTradeImg,
+          status: newTradeStatus,
         }),
       });
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || "Erreur");
       setShowNewTrade(false);
+      setNewTradeImg(null);
+      setNewTradeEntryPrice("");
+      setNewTradeStopLoss("");
+      setNewTradeTakeProfit("");
+      setNewTradeStatus("En cours");
       await refresh();
       setExpandedTradeId(json.trade.id);
       notify("ok", "Fiche trade créée.");
@@ -668,6 +728,68 @@ export function DashboardApp({ initialData }: { initialData: DashboardData }) {
     } catch (e) {
       notify("err", e instanceof Error ? e.message : "Erreur MT5");
     } finally {
+      await refresh();
+      setBusy(null);
+    }
+  };
+
+  const runMt5PositionAction = async (
+    trade: TradeRow,
+    actionType: "modify_sltp" | "close",
+    levels?: { sl: number; tp: number }
+  ) => {
+    if (!trade.mt5_ticket) return;
+    const summary =
+      actionType === "modify_sltp"
+        ? `CONFIRMATION MODIFICATION SL/TP SUR MT5\n\nPosition : #${trade.mt5_ticket} (${trade.pair} ${trade.direction})\nNouveau SL : ${levels?.sl}\nNouveau TP : ${levels?.tp}\n\nConfirmer la modification sur MetaTrader 5 et dans le Journal ?`
+        : `CONFIRMATION CLÔTURE SUR MT5\n\nPosition : #${trade.mt5_ticket} (${trade.pair} ${trade.direction} · Lot ${trade.lot_size ?? "?"})\n\nCette action va clôturer la position au marché sur MetaTrader 5 et enregistrer automatiquement le résultat réel dans ton Journal.`;
+    if (!window.confirm(summary)) return;
+
+    setBusy(`mt5-act-${trade.id}`);
+    try {
+      const res = await fetch("/api/mt5/orders", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action_type: actionType,
+          trade_id: trade.id,
+          stop_loss: levels?.sl,
+          take_profit: levels?.tp,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || "Erreur d'action MT5");
+      const orderId = Number(json.order?.id);
+      if (!Number.isSafeInteger(orderId) || orderId <= 0) throw new Error("Réponse MT5 invalide");
+
+      for (let attempt = 0; attempt < 45; attempt++) {
+        await new Promise((resolve) => setTimeout(resolve, 2000));
+        const statusRes = await fetch(`/api/mt5/orders?id=${orderId}`);
+        const statusJson = await statusRes.json();
+        if (!statusRes.ok) throw new Error(statusJson.error || "Statut MT5 indisponible");
+        const st = statusJson.order?.status;
+        if (st === "executed") {
+          if (actionType === "modify_sltp") {
+            notify("ok", `SL/TP appliqués sur MT5 (#${trade.mt5_ticket}) et synchronisés dans le Journal.`);
+          } else {
+            const p = statusJson.order?.closed_profit_eur;
+            notify(
+              "ok",
+              `Position #${trade.mt5_ticket} clôturée sur MT5${p != null ? ` (${Number(p) >= 0 ? "+" : ""}${Number(p).toFixed(2)} €)` : ""} et enregistrée dans le Journal.`
+            );
+          }
+          return;
+        }
+        if (st === "failed" || st === "cancelled") {
+          throw new Error(statusJson.order?.error_message || "Action MT5 refusée.");
+        }
+      }
+      await fetch(`/api/mt5/orders?id=${orderId}`, { method: "DELETE" });
+      notify("err", "Le worker MT5 n'a pas répondu à temps. Vérifie son statut sur Coolify.");
+    } catch (e) {
+      notify("err", e instanceof Error ? e.message : "Erreur d'action MT5");
+    } finally {
+      await refresh();
       setBusy(null);
     }
   };
@@ -697,12 +819,13 @@ export function DashboardApp({ initialData }: { initialData: DashboardData }) {
     (o) => o.phase === "Surveillance" || o.phase === "Construction"
   ).length;
 
-  const navItems: { key: TabKey; label: string; icon: typeof Activity; badge?: string; badgeTone?: "green" | "neutral" }[] = [
-    { key: "pilote", label: "Dashboard", icon: Activity },
-    { key: "pipeline", label: "Pipeline", icon: Target, badge: String(activeOppCount), badgeTone: "green" },
-    { key: "journal", label: "Journal", icon: BookOpen, badge: String(data.trades.length), badgeTone: "neutral" },
-    { key: "paco", label: "Paco", icon: Bot, badge: "LIVE", badgeTone: "green" },
-    { key: "settings", label: "Paramètres", icon: Settings },
+  const navItems: { key: TabKey; label: string; icon: (props: NavIconProps) => React.ReactNode; badge?: string; badgeTone?: "green" | "neutral" }[] = [
+    { key: "pilote", label: "Dashboard", icon: DashboardNavIcon },
+    { key: "pipeline", label: "Pipeline", icon: PipelineNavIcon, badge: String(activeOppCount), badgeTone: "green" },
+    { key: "charts", label: "Graphiques", icon: ChartsNavIcon },
+    { key: "journal", label: "Journal", icon: JournalNavIcon, badge: String(data.trades.length), badgeTone: "neutral" },
+    { key: "paco", label: "Paco", icon: PacoNavIcon, badge: "LIVE", badgeTone: "green" },
+    { key: "settings", label: "Paramètres", icon: SettingsNavIcon },
   ];
 
   const tabMeta: Record<TabKey, { title: string; subtitle: string }> = {
@@ -713,6 +836,10 @@ export function DashboardApp({ initialData }: { initialData: DashboardData }) {
     pipeline: {
       title: "Pipeline",
       subtitle: `Scan MT5 toutes les ${settings.scan_interval_hours} h · Palier actif ${risk.currentRiskPct} % (${formatEur(risk.currentRiskAmount)})`,
+    },
+    charts: {
+      title: "Graphiques",
+      subtitle: "Analyse temps réel des 28 paires Forex · M30 / H1 / H2 / H4 · EMA 100",
     },
     journal: {
       title: "Journal & Statistiques",
@@ -784,7 +911,7 @@ export function DashboardApp({ initialData }: { initialData: DashboardData }) {
               </p>
             )}
             <ul className="space-y-1">
-              {navItems.slice(0, 3).map((item) => {
+              {navItems.slice(0, 4).map((item) => {
                 const Icon = item.icon;
                 const isActive = tab === item.key;
                 return (
@@ -793,8 +920,8 @@ export function DashboardApp({ initialData }: { initialData: DashboardData }) {
                       type="button"
                       onClick={() => setTab(item.key)}
                       title={item.label}
-                      className={`flex w-full items-center rounded-[9px] text-[13px] leading-[20px] transition-colors cursor-pointer border ${
-                        isCollapsed ? "h-10 justify-center px-0" : "h-9 justify-between px-3"
+                      className={`flex w-full items-center rounded-[10px] text-[13.5px] leading-[20px] transition-colors cursor-pointer border ${
+                        isCollapsed ? "h-10 justify-center px-0" : "h-10 justify-between px-3"
                       } ${
                         isActive
                           ? "bg-[var(--surface-selected)] border-[var(--border-control)] font-medium text-[var(--foreground)]"
@@ -802,7 +929,7 @@ export function DashboardApp({ initialData }: { initialData: DashboardData }) {
                       }`}
                     >
                       <span className="flex min-w-0 items-center gap-2.5">
-                        <Icon className={`size-[17px] shrink-0 ${isActive ? "text-[var(--foreground)]" : "text-[var(--text-muted)]"}`} strokeWidth={isActive ? 2 : 1.7} />
+                        <Icon active={isActive} className={`size-[18px] shrink-0 ${isActive ? "text-[var(--foreground)]" : "text-[var(--text-muted)]"}`} />
                         {!isCollapsed && <span className="truncate">{item.label}</span>}
                       </span>
                       {!isCollapsed && item.badge !== undefined && (
@@ -839,8 +966,8 @@ export function DashboardApp({ initialData }: { initialData: DashboardData }) {
                       type="button"
                       onClick={() => setTab(item.key)}
                       title={item.label}
-                      className={`flex w-full items-center rounded-[9px] text-[13px] leading-[20px] transition-colors cursor-pointer border ${
-                        isCollapsed ? "h-10 justify-center px-0" : "h-9 justify-between px-3"
+                      className={`flex w-full items-center rounded-[10px] text-[13.5px] leading-[20px] transition-colors cursor-pointer border ${
+                        isCollapsed ? "h-10 justify-center px-0" : "h-10 justify-between px-3"
                       } ${
                         isActive
                           ? "bg-[var(--surface-selected)] border-[var(--border-control)] font-medium text-[var(--foreground)]"
@@ -848,7 +975,7 @@ export function DashboardApp({ initialData }: { initialData: DashboardData }) {
                       }`}
                     >
                       <span className="flex min-w-0 items-center gap-2.5">
-                        <Icon className={`size-[17px] shrink-0 ${isActive ? "text-[var(--foreground)]" : "text-[var(--text-muted)]"}`} strokeWidth={isActive ? 2 : 1.7} />
+                        <Icon active={isActive} className={`size-[18px] shrink-0 ${isActive ? "text-[var(--foreground)]" : "text-[var(--text-muted)]"}`} />
                         {!isCollapsed && <span className="truncate">{item.label}</span>}
                       </span>
                       {!isCollapsed && item.badge && (
@@ -879,8 +1006,8 @@ export function DashboardApp({ initialData }: { initialData: DashboardData }) {
                       type="button"
                       onClick={() => setTab(item.key)}
                       title={item.label}
-                      className={`flex w-full items-center rounded-[9px] text-[13px] leading-[20px] transition-colors cursor-pointer border ${
-                        isCollapsed ? "h-10 justify-center px-0" : "h-9 justify-between px-3"
+                      className={`flex w-full items-center rounded-[10px] text-[13.5px] leading-[20px] transition-colors cursor-pointer border ${
+                        isCollapsed ? "h-10 justify-center px-0" : "h-10 justify-between px-3"
                       } ${
                         isActive
                           ? "bg-[var(--surface-selected)] border-[var(--border-control)] font-medium text-[var(--foreground)]"
@@ -888,7 +1015,7 @@ export function DashboardApp({ initialData }: { initialData: DashboardData }) {
                       }`}
                     >
                       <span className="flex min-w-0 items-center gap-2.5">
-                        <Icon className={`size-[17px] shrink-0 ${isActive ? "text-[var(--foreground)]" : "text-[var(--text-muted)]"}`} strokeWidth={isActive ? 2 : 1.7} />
+                        <Icon active={isActive} className={`size-[18px] shrink-0 ${isActive ? "text-[var(--foreground)]" : "text-[var(--text-muted)]"}`} />
                         {!isCollapsed && <span className="truncate">{item.label}</span>}
                       </span>
                     </button>
@@ -1058,28 +1185,99 @@ export function DashboardApp({ initialData }: { initialData: DashboardData }) {
               </button>
 
               {notifOpen && (
-                <div className="absolute right-0 mt-2 w-80 rounded-[12px] border border-[var(--border)] bg-[var(--surface)] p-3 shadow-xs z-30">
-                  <div className="flex items-center justify-between pb-2 border-b border-[var(--border-subtle)]">
-                    <span className="text-[13px] font-semibold text-[var(--foreground)]">Alertes Resend</span>
-                    <button type="button" onClick={() => setNotifOpen(false)} className="text-[12px] text-[var(--text-muted)]">
-                      Fermer
-                    </button>
-                  </div>
-                  <div className="mt-2 max-h-60 overflow-y-auto space-y-2">
-                    {data.alertLogs.length === 0 ? (
-                      <p className="text-[12px] text-[var(--text-muted)] py-3 text-center">Aucune alerte envoyée.</p>
-                    ) : (
-                      data.alertLogs.slice(0, 6).map((log) => (
-                        <div key={log.id} className="rounded-lg bg-[var(--sidebar)] border border-[var(--border-subtle)] p-2.5 text-[12px]">
-                          <p className="font-medium text-[var(--foreground)] line-clamp-2">{log.subject}</p>
-                          <p className="text-[11px] text-[var(--text-muted)] mt-1">
-                            {new Date(log.created_at).toLocaleString("fr-FR")} · {log.status === "sent" ? "Envoyé" : "Erreur"}
+                <>
+                  <button
+                    type="button"
+                    aria-label="Fermer les notifications"
+                    onClick={() => setNotifOpen(false)}
+                    className="fixed inset-0 z-20 cursor-default"
+                  />
+                  <div className="absolute right-0 mt-2.5 w-[360px] max-w-[calc(100vw-2rem)] rounded-[16px] border border-[var(--border)] bg-[var(--surface)] shadow-xs z-30 overflow-hidden">
+                    <div className="flex items-center justify-between px-4 py-3 border-b border-[var(--border-subtle)]">
+                      <div className="flex items-center gap-2">
+                        <Bell className="size-4 text-[var(--brand-primary)]" />
+                        <span className="text-[13.5px] font-semibold text-[var(--foreground)]">Notifications</span>
+                        {data.alertLogs.length > 0 && (
+                          <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-[var(--surface-inset)] px-1.5 text-[11px] font-mono font-medium text-[var(--text-secondary)]">
+                            {data.alertLogs.length}
+                          </span>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        aria-label="Fermer"
+                        onClick={() => setNotifOpen(false)}
+                        className="inline-flex size-7 items-center justify-center rounded-lg text-[var(--text-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)] transition cursor-pointer"
+                      >
+                        <X className="size-4" />
+                      </button>
+                    </div>
+
+                    <div className="max-h-72 overflow-y-auto divide-y divide-[var(--border-subtle)]">
+                      {data.alertLogs.length === 0 ? (
+                        <div className="px-4 py-8 text-center space-y-1">
+                          <p className="text-[13px] font-medium text-[var(--foreground)]">Aucune notification</p>
+                          <p className="text-[12px] text-[var(--text-muted)]">
+                            Les alertes d&apos;opportunités et briefings hebdo apparaîtront ici.
                           </p>
                         </div>
-                      ))
-                    )}
+                      ) : (
+                        data.alertLogs.slice(0, 8).map((log) => (
+                          <div
+                            key={log.id}
+                            className="flex items-start gap-3 px-4 py-3 hover:bg-[var(--surface-hover)] transition"
+                          >
+                            <span
+                              className={`mt-1.5 size-2 shrink-0 rounded-full ${
+                                log.status === "sent" ? "bg-[var(--success)]" : "bg-[var(--danger)]"
+                              }`}
+                            />
+                            <div className="min-w-0 flex-1 space-y-1">
+                              <p className="text-[12.5px] font-medium text-[var(--foreground)] leading-snug line-clamp-2">
+                                {log.subject}
+                              </p>
+                              <div className="flex items-center justify-between gap-2 text-[11px] text-[var(--text-muted)]">
+                                <span className="truncate">{new Date(log.created_at).toLocaleString("fr-FR")}</span>
+                                <span
+                                  className={`shrink-0 font-medium ${
+                                    log.status === "sent" ? "text-[var(--success)]" : "text-[var(--danger)]"
+                                  }`}
+                                >
+                                  {log.status === "sent" ? "Envoyé" : "Erreur"}
+                                </span>
+                              </div>
+                            </div>
+                          </div>
+                        ))
+                      )}
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2 px-4 py-2.5 border-t border-[var(--border-subtle)] bg-[var(--surface-inset)]">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setNotifOpen(false);
+                          void sendAlertEmail("sunday_briefing");
+                        }}
+                        disabled={busy === "mail-briefing"}
+                        className="inline-flex items-center gap-1.5 text-[12px] font-medium text-[var(--brand-text)] hover:underline disabled:opacity-50 cursor-pointer"
+                      >
+                        <Mail className="size-3.5" />
+                        Envoyer le briefing
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setNotifOpen(false);
+                          setTab("settings");
+                        }}
+                        className="text-[12px] font-medium text-[var(--text-secondary)] hover:text-[var(--foreground)] cursor-pointer"
+                      >
+                        Tout voir
+                      </button>
+                    </div>
                   </div>
-                </div>
+                </>
               )}
             </div>
 
@@ -1630,101 +1828,456 @@ export function DashboardApp({ initialData }: { initialData: DashboardData }) {
             </div>
           )}
 
+          {/* ==================== 2b. GRAPHIQUES TEMPS RÉEL ==================== */}
+          {tab === "charts" && (
+            <div className="space-y-4">
+              {/* Barre de sélection Paire + UT + Actions */}
+              <div className="ac-card p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex flex-wrap items-center gap-3">
+                    <div className="w-44">
+                      <CustomSelect value={chartPair} options={FOREX_28_PAIRS} onChange={setChartPair} />
+                    </div>
+                    <div className="inline-flex rounded-[10px] border border-[var(--border-control)] bg-[var(--input-bg)] p-1 gap-1">
+                      {(["M30", "H1", "H2", "H4"] as const).map((tf) => (
+                        <button
+                          key={tf}
+                          type="button"
+                          onClick={() => setChartTf(tf)}
+                          className={`h-8 px-3 rounded-[7px] text-[12.5px] font-mono font-medium transition cursor-pointer ${
+                            chartTf === tf
+                              ? "pill-active"
+                              : "text-[var(--text-secondary)] hover:text-[var(--foreground)]"
+                          }`}
+                        >
+                          {tf}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        askPaco({
+                          contextLabel: `${chartPair} ${chartTf} · Graphique`,
+                          message: `Je suis en train d'analyser ${chartPair} en ${chartTf}. Quels éléments Double Structure dois-je vérifier en priorité sur cette paire ?`,
+                        })
+                      }
+                      className="btn-surface inline-flex items-center gap-1.5 h-9 px-3 text-[12.5px] font-medium cursor-pointer"
+                    >
+                      <Sparkles className="size-3.5 text-[var(--brand-primary)]" />
+                      Demander à Paco
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setNewTradePair(chartPair);
+                        setNewTradeTf(chartTf);
+                        setShowNewTrade(true);
+                        setTab("journal");
+                      }}
+                      className="btn-jade inline-flex items-center gap-1.5 h-9 px-3.5 text-[12.5px] font-medium cursor-pointer"
+                    >
+                      <Plus className="size-3.5" />
+                      Journaliser cette paire
+                    </button>
+                  </div>
+                </div>
+
+                {/* Accès rapide trades en cours + opportunités Pipeline */}
+                {(data.trades.some((t) => t.status === "En cours" || t.status === "Observation") || data.opportunities.length > 0) && (
+                  <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-[var(--border-subtle)] text-[11.5px]">
+                    <span className="text-[var(--text-muted)] mr-1">Accès rapide :</span>
+                    {data.trades
+                      .filter((t) => t.status === "En cours" || t.status === "Observation")
+                      .slice(0, 6)
+                      .map((t) => (
+                        <button
+                          key={`t-${t.id}`}
+                          type="button"
+                          onClick={() => {
+                            setChartPair(t.pair);
+                            setChartTf(t.timeframe);
+                          }}
+                          className={`inline-flex items-center gap-1.5 h-7 px-2.5 rounded-full border font-mono transition cursor-pointer ${
+                            chartPair === t.pair && chartTf === t.timeframe
+                              ? "border-[var(--brand-primary)] bg-[var(--brand-soft)] text-[var(--brand-text)] font-semibold"
+                              : "border-[var(--border)] bg-[var(--surface-inset)] text-[var(--text-secondary)] hover:text-[var(--foreground)]"
+                          }`}
+                        >
+                          <span className={`size-1.5 rounded-full ${t.status === "En cours" ? "bg-[var(--brand-primary)]" : "bg-[var(--warning)]"}`} />
+                          {t.pair} {t.timeframe}
+                        </button>
+                      ))}
+                    {data.opportunities.slice(0, 6).map((o) => (
+                      <button
+                        key={`o-${o.id}`}
+                        type="button"
+                        onClick={() => {
+                          setChartPair(o.pair);
+                          setChartTf(o.timeframe);
+                        }}
+                        className={`inline-flex items-center gap-1.5 h-7 px-2.5 rounded-full border font-mono transition cursor-pointer ${
+                          chartPair === o.pair && chartTf === o.timeframe
+                            ? "border-[var(--brand-primary)] bg-[var(--brand-soft)] text-[var(--brand-text)] font-semibold"
+                            : "border-[var(--border)] bg-[var(--surface-inset)] text-[var(--text-secondary)] hover:text-[var(--foreground)]"
+                        }`}
+                      >
+                        {o.pair} {o.timeframe}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <TradingViewChart pair={chartPair} timeframe={chartTf} height={600} theme={theme} />
+
+              <p className="text-[12px] text-[var(--text-muted)] px-1">
+                Astuce : le widget gratuit TradingView ne sauvegarde pas les dessins après rafraîchissement. Pour conserver un tracé définitivement, colle une capture (<kbd className="font-mono px-1 py-0.5 rounded bg-[var(--surface-inset)] border border-[var(--border)] text-[11px]">Ctrl+V</kbd>) dans ta fiche Journal ou clique sur « Ouvrir sur TradingView » pour sauvegarder sur ton compte TradingView.
+              </p>
+            </div>
+          )}
+
           {/* ==================== 3. JOURNAL & STATISTIQUES ==================== */}
           {tab === "journal" && journalSubTab === "trades" && (
             <div className="space-y-4">
-              {showNewTrade && (
-                <div className="ac-card p-5 space-y-4">
-                  <div className="flex items-center justify-between">
-                    <p className="text-[14px] font-semibold text-[var(--foreground)]">Nouvelle fiche trade</p>
-                    <button type="button" onClick={() => setShowNewTrade(false)} className="text-[12px] text-[var(--text-muted)] hover:text-[var(--foreground)] cursor-pointer">
-                      Fermer
+              {showNewTrade && (() => {
+                const entryNum = newTradeEntryPrice.trim() ? Number(newTradeEntryPrice.replace(",", ".")) : null;
+                const slNum = newTradeStopLoss.trim() ? Number(newTradeStopLoss.replace(",", ".")) : null;
+                const tpNum = newTradeTakeProfit.trim() ? Number(newTradeTakeProfit.replace(",", ".")) : null;
+                const liveSizing =
+                  entryNum && slNum && Number.isFinite(entryNum) && Number.isFinite(slNum) && entryNum !== slNum
+                    ? estimateLotSize(newTradePair, entryNum, slNum, risk.currentRiskAmount)
+                    : null;
+                const liveRR =
+                  entryNum && slNum && tpNum && Math.abs(entryNum - slNum) > 0
+                    ? Number((Math.abs(tpNum - entryNum) / Math.abs(entryNum - slNum)).toFixed(2))
+                    : null;
+
+                return (
+                <div
+                  className="ac-card p-6 space-y-6"
+                  onPaste={(e) => {
+                    const items = e.clipboardData?.items;
+                    if (!items) return;
+                    for (const item of items) {
+                      if (item.type.startsWith("image/")) {
+                        const file = item.getAsFile();
+                        if (file) {
+                          const reader = new FileReader();
+                          reader.onload = () => setNewTradeImg(String(reader.result));
+                          reader.readAsDataURL(file);
+                          break;
+                        }
+                      }
+                    }
+                  }}
+                >
+                  <div className="flex items-center justify-between pb-3 border-b border-[var(--border-subtle)]">
+                    <div>
+                      <p className="text-[15px] font-semibold text-[var(--foreground)]">Nouvelle fiche trade</p>
+                      <p className="text-[12px] text-[var(--text-muted)] mt-0.5">
+                        Le lot MT5 et le ratio se calculent automatiquement selon ton palier actif ({risk.currentRiskPct} % · {formatEur(risk.currentRiskAmount)}).
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setShowNewTrade(false)}
+                      className="inline-flex size-8 items-center justify-center rounded-lg text-[var(--text-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)] cursor-pointer"
+                      aria-label="Fermer"
+                    >
+                      <X className="size-4" />
                     </button>
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                    <CustomSelect label="Actif (Paire)" value={newTradePair} options={FOREX_28_PAIRS} onChange={setNewTradePair} />
-                    <CustomSelect label="Unité de temps" value={newTradeTf} options={TIMEFRAMES} onChange={setNewTradeTf} />
-                    <CustomSelect label="Structure 2" value={newTradeS2} options={S2_TYPES} onChange={setNewTradeS2} />
-                  </div>
+                  {/* Section 1 : Le setup */}
+                  <div className="space-y-3.5">
+                    <p className="text-[11.5px] font-semibold uppercase tracking-[0.08em] text-[var(--text-muted)]">
+                      1. Setup & Statut
+                    </p>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                      <CustomSelect label="Actif (Paire)" value={newTradePair} options={FOREX_28_PAIRS} onChange={setNewTradePair} />
+                      <CustomSelect label="Unité de temps" value={newTradeTf} options={TIMEFRAMES} onChange={setNewTradeTf} />
+                      <div>
+                        <label className="block text-[12px] font-medium text-[var(--text-secondary)] mb-1">Sens</label>
+                        <div className="grid grid-cols-2 gap-1 p-1 rounded-[10px] border border-[var(--border-control)] bg-[var(--input-bg)]">
+                          {(["Achat", "Vente"] as const).map((dir) => (
+                            <button
+                              key={dir}
+                              type="button"
+                              onClick={() => setNewTradeDir(dir)}
+                              className={`h-8 rounded-[8px] text-[12.5px] font-medium transition cursor-pointer ${
+                                newTradeDir === dir
+                                  ? dir === "Achat"
+                                    ? "bg-[var(--success-bg)] text-[var(--success)] border border-[var(--success-border)]"
+                                    : "bg-[var(--danger-bg)] text-[var(--danger)] border border-[var(--danger-border)]"
+                                  : "text-[var(--text-secondary)] hover:text-[var(--foreground)]"
+                              }`}
+                            >
+                              {dir}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                     <div>
-                      <label className="block text-[12px] font-medium text-[var(--text-secondary)] mb-1">Sens</label>
-                      <div className="grid grid-cols-2 gap-1 p-1 rounded-[10px] border border-[var(--border)] bg-[var(--sidebar)]">
-                        {(["Achat", "Vente"] as const).map((dir) => (
+                      <label className="block text-[12px] font-medium text-[var(--text-secondary)] mb-1">Statut du trade</label>
+                      <div className="grid grid-cols-3 gap-1 p-1 rounded-[10px] border border-[var(--border-control)] bg-[var(--input-bg)] max-w-md">
+                        {(
+                          [
+                            { value: "Observation", label: "Observation" },
+                            { value: "En cours", label: "En cours" },
+                            { value: "Take profit", label: "Validé" },
+                          ] as const
+                        ).map((st) => (
                           <button
-                            key={dir}
+                            key={st.value}
                             type="button"
-                            onClick={() => setNewTradeDir(dir)}
+                            onClick={() => setNewTradeStatus(st.value)}
                             className={`h-8 rounded-[8px] text-[12.5px] font-medium transition cursor-pointer ${
-                              newTradeDir === dir
-                                ? dir === "Achat"
-                                  ? "bg-[var(--success-bg)] text-[var(--success)] border border-[var(--success-border)]"
-                                  : "bg-[var(--danger-bg)] text-[var(--danger)] border border-[var(--danger-border)]"
+                              newTradeStatus === st.value
+                                ? "bg-[var(--surface-selected)] text-[var(--foreground)] shadow-2xs border border-[#3E4352]"
                                 : "text-[var(--text-secondary)] hover:text-[var(--foreground)]"
                             }`}
                           >
-                            {dir}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-
-                    <div>
-                      <label className="block text-[12px] font-medium text-[var(--text-secondary)] mb-1">Fondation</label>
-                      <div className="grid grid-cols-2 gap-1 p-1 rounded-[10px] border border-[var(--border)] bg-[var(--sidebar)]">
-                        {(["Structure détachée", "Two in One"] as const).map((f) => (
-                          <button
-                            key={f}
-                            type="button"
-                            onClick={() => setNewTradeFound(f)}
-                            className={`h-8 rounded-[8px] text-[12px] font-medium transition cursor-pointer truncate px-2 ${
-                              newTradeFound === f
-                                ? "bg-[var(--surface)] text-[var(--foreground)] shadow-2xs border border-[var(--border)]"
-                                : "text-[var(--text-secondary)] hover:text-[var(--foreground)]"
-                            }`}
-                          >
-                            {f === "Structure détachée" ? "Détachée" : "Two in One"}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-
-                    <div>
-                      <label className="block text-[12px] font-medium text-[var(--text-secondary)] mb-1">Type d&apos;entrée</label>
-                      <div className="grid grid-cols-2 gap-1 p-1 rounded-[10px] border border-[var(--border)] bg-[var(--sidebar)]">
-                        {(["Cassure directe", "Pullback"] as const).map((et) => (
-                          <button
-                            key={et}
-                            type="button"
-                            onClick={() => setNewTradeEntryType(et)}
-                            className={`h-8 rounded-[8px] text-[12px] font-medium transition cursor-pointer truncate px-2 ${
-                              newTradeEntryType === et
-                                ? "bg-[var(--surface)] text-[var(--foreground)] shadow-2xs border border-[var(--border)]"
-                                : "text-[var(--text-secondary)] hover:text-[var(--foreground)]"
-                            }`}
-                          >
-                            {et}
+                            {st.label}
                           </button>
                         ))}
                       </div>
                     </div>
                   </div>
 
-                  <div className="flex justify-end gap-2 pt-1">
-                    <button type="button" onClick={() => setShowNewTrade(false)} className="btn-surface h-9 px-3.5 text-[12.5px] cursor-pointer">
+                  {/* Section 2 : Prix & Calculateur de lot automatique (uniquement hors Observation) */}
+                  {newTradeStatus !== "Observation" && (
+                  <div className="space-y-3.5 pt-4 border-t border-[var(--border-subtle)]">
+                    <p className="text-[11.5px] font-semibold uppercase tracking-[0.08em] text-[var(--text-muted)]">
+                      2. Niveaux & Calcul de position (prêt pour MT5)
+                    </p>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                      <div>
+                        <label className="block text-[12px] font-medium text-[var(--text-secondary)] mb-1">Prix d&apos;entrée</label>
+                        <input
+                          type="text"
+                          inputMode="decimal"
+                          value={newTradeEntryPrice}
+                          onChange={(e) => setNewTradeEntryPrice(e.target.value)}
+                          placeholder="Ex. 1.08500"
+                          className="w-full h-10 rounded-[10px] border border-[var(--border-control)] bg-[var(--input-bg)] px-3 text-[13px] font-mono text-[var(--foreground)] placeholder:text-[var(--text-muted)]"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[12px] font-medium text-[var(--text-secondary)] mb-1">Stop Loss (SL)</label>
+                        <input
+                          type="text"
+                          inputMode="decimal"
+                          value={newTradeStopLoss}
+                          onChange={(e) => setNewTradeStopLoss(e.target.value)}
+                          placeholder="Ex. 1.08150"
+                          className="w-full h-10 rounded-[10px] border border-[var(--border-control)] bg-[var(--input-bg)] px-3 text-[13px] font-mono text-[var(--foreground)] placeholder:text-[var(--text-muted)]"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[12px] font-medium text-[var(--text-secondary)] mb-1">Take Profit (TP)</label>
+                        <input
+                          type="text"
+                          inputMode="decimal"
+                          value={newTradeTakeProfit}
+                          onChange={(e) => setNewTradeTakeProfit(e.target.value)}
+                          placeholder="Ex. 1.09500"
+                          className="w-full h-10 rounded-[10px] border border-[var(--border-control)] bg-[var(--input-bg)] px-3 text-[13px] font-mono text-[var(--foreground)] placeholder:text-[var(--text-muted)]"
+                        />
+                      </div>
+                    </div>
+
+                    {liveSizing && (
+                      <div className="flex flex-wrap items-center justify-between gap-3 rounded-[12px] border border-[var(--success-border)] bg-[var(--brand-soft)] px-4 py-2.5 text-[12.5px]">
+                        <div className="flex flex-wrap items-center gap-4 font-mono">
+                          <span>
+                            SL : <strong className="text-[var(--foreground)]">{liveSizing.slPips} pips</strong>
+                          </span>
+                          <span>
+                            Lot MT5 calculé :{" "}
+                            <strong className="text-[var(--brand-text)] text-[13.5px]">{liveSizing.lotSize}</strong>
+                          </span>
+                          {liveRR !== null && (
+                            <span>
+                              Ratio :{" "}
+                              <strong className={liveRR >= 2.5 ? "text-[var(--success)]" : "text-[var(--warning)]"}>
+                                {liveRR} R {liveRR < 2.5 ? "(< 2,5 R)" : ""}
+                              </strong>
+                            </span>
+                          )}
+                        </div>
+                        <span className="text-[11.5px] text-[var(--text-secondary)]">
+                          Risque {risk.currentRiskPct} % ({formatEur(risk.currentRiskAmount)})
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                  )}
+
+                  {/* Section 3 : Structure & Capture TradingView */}
+                  <div className="space-y-3.5 pt-4 border-t border-[var(--border-subtle)]">
+                    <p className="text-[11.5px] font-semibold uppercase tracking-[0.08em] text-[var(--text-muted)]">
+                      {newTradeStatus === "Observation" ? "2." : "3."} Structure & Capture TradingView
+                    </p>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                      <CustomSelect label="Structure 2" value={newTradeS2} options={S2_TYPES} onChange={setNewTradeS2} />
+                      <div>
+                        <label className="block text-[12px] font-medium text-[var(--text-secondary)] mb-1">Fondation</label>
+                        <div className="grid grid-cols-2 gap-1 p-1 rounded-[10px] border border-[var(--border-control)] bg-[var(--input-bg)]">
+                          {(["Structure détachée", "Two in One"] as const).map((f) => (
+                            <button
+                              key={f}
+                              type="button"
+                              onClick={() => setNewTradeFound(f)}
+                              className={`h-8 rounded-[8px] text-[12px] font-medium transition cursor-pointer truncate px-2 ${
+                                newTradeFound === f
+                                  ? "bg-[var(--surface-selected)] text-[var(--foreground)] shadow-2xs border border-[#3E4352]"
+                                  : "text-[var(--text-secondary)] hover:text-[var(--foreground)]"
+                              }`}
+                            >
+                              {f === "Structure détachée" ? "Détachée" : "Two in One"}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                      <div>
+                        <label className="block text-[12px] font-medium text-[var(--text-secondary)] mb-1">Type d&apos;entrée</label>
+                        <div className="grid grid-cols-2 gap-1 p-1 rounded-[10px] border border-[var(--border-control)] bg-[var(--input-bg)]">
+                          {(["Cassure directe", "Pullback"] as const).map((et) => (
+                            <button
+                              key={et}
+                              type="button"
+                              onClick={() => setNewTradeEntryType(et)}
+                              className={`h-8 rounded-[8px] text-[12px] font-medium transition cursor-pointer truncate px-2 ${
+                                newTradeEntryType === et
+                                  ? "bg-[var(--surface-selected)] text-[var(--foreground)] shadow-2xs border border-[#3E4352]"
+                                  : "text-[var(--text-secondary)] hover:text-[var(--foreground)]"
+                              }`}
+                            >
+                              {et}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <label className="block text-[12px] font-medium text-[var(--text-secondary)]">
+                          Capture d&apos;entrée (facultatif)
+                        </label>
+                        {newTradeImg && (
+                          <button
+                            type="button"
+                            onClick={() => setNewTradeImg(null)}
+                            className="text-[11.5px] font-medium text-[var(--danger)] hover:underline cursor-pointer"
+                          >
+                            Retirer
+                          </button>
+                        )}
+                      </div>
+                      {newTradeImg ? (
+                        <button
+                          type="button"
+                          onClick={() => setLightboxImg({ title: `${newTradePair} · Capture d'entrée`, src: newTradeImg })}
+                          className="block w-full sm:w-80 overflow-hidden rounded-[12px] border border-[var(--border-control)] bg-[var(--input-bg)] cursor-zoom-in"
+                        >
+                          {/* eslint-disable-next-line @next/next/no-img-element */}
+                          <img src={newTradeImg} alt="Aperçu capture TradingView" className="w-full h-40 object-cover" />
+                        </button>
+                      ) : (
+                        <div className="flex flex-wrap items-center gap-2.5 rounded-[12px] border border-dashed border-[var(--border-control)] bg-[var(--input-bg)] px-4 py-3">
+                          <button
+                            type="button"
+                            onClick={() => void pasteImageFromClipboard((dataUrl) => setNewTradeImg(dataUrl))}
+                            className="btn-surface inline-flex items-center gap-1.5 h-8 px-3 text-[12.5px] font-medium cursor-pointer"
+                          >
+                            <Copy className="size-3.5 text-[var(--brand-primary)]" />
+                            Coller une capture (Ctrl+V)
+                          </button>
+                          <label className="inline-flex items-center gap-1.5 h-8 px-3 rounded-[9px] text-[12.5px] text-[var(--text-secondary)] hover:text-[var(--foreground)] transition cursor-pointer">
+                            <ImagePlus className="size-3.5" />
+                            <span>ou importer un fichier</span>
+                            <input
+                              type="file"
+                              accept="image/*"
+                              className="hidden"
+                              onChange={(e) => {
+                                const f = e.target.files?.[0];
+                                if (!f) return;
+                                const reader = new FileReader();
+                                reader.onload = () => setNewTradeImg(String(reader.result));
+                                reader.readAsDataURL(f);
+                                e.target.value = "";
+                              }}
+                            />
+                          </label>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="flex justify-end gap-2.5 pt-3 border-t border-[var(--border-subtle)]">
+                    <button type="button" onClick={() => setShowNewTrade(false)} className="btn-surface h-9 px-4 text-[13px] cursor-pointer">
                       Annuler
                     </button>
-                    <button type="button" onClick={createManualTrade} disabled={busy === "create-trade"} className="btn-jade h-9 px-4 text-[12.5px] font-medium cursor-pointer">
+                    <button type="button" onClick={createManualTrade} disabled={busy === "create-trade"} className="btn-jade h-9 px-5 text-[13px] font-medium cursor-pointer">
                       Créer la fiche trade
                     </button>
                   </div>
                 </div>
-              )}
+                );
+              })()}
 
-              <div className="space-y-3">
-                {data.trades.map((trade) => {
+              {/* Onglets de filtre statut Journal */}
+              {(() => {
+                const isClosedStatus = (s: string) =>
+                  s !== "En cours" && s !== "Observation";
+                const counts = {
+                  Tous: data.trades.length,
+                  "En cours": data.trades.filter((t) => t.status === "En cours").length,
+                  Observation: data.trades.filter((t) => t.status === "Observation").length,
+                  Clôturés: data.trades.filter((t) => isClosedStatus(t.status)).length,
+                };
+                const filteredTrades = data.trades.filter((t) => {
+                  if (tradeStatusFilter === "Tous") return true;
+                  if (tradeStatusFilter === "En cours") return t.status === "En cours";
+                  if (tradeStatusFilter === "Observation") return t.status === "Observation";
+                  return isClosedStatus(t.status);
+                });
+
+                return (
+                  <>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {(["Tous", "En cours", "Observation", "Clôturés"] as const).map((f) => {
+                        const active = tradeStatusFilter === f;
+                        return (
+                          <button
+                            key={f}
+                            type="button"
+                            onClick={() => setTradeStatusFilter(f)}
+                            className={`inline-flex items-center gap-1.5 h-8 px-3 rounded-[9px] text-[12.5px] font-medium border transition cursor-pointer ${
+                              active
+                                ? "pill-active border-transparent"
+                                : "border-[var(--border)] bg-[var(--surface)] text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)]"
+                            }`}
+                          >
+                            <span>{f}</span>
+                            <span className={`text-[11px] font-mono ${active ? "opacity-80" : "text-[var(--text-muted)]"}`}>
+                              {counts[f]}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <div className="space-y-3">
+                      {filteredTrades.map((trade) => {
                   const isOpen = expandedTradeId === trade.id;
                   const checklist = Array.isArray(trade.checklist_json) && trade.checklist_json.length === CHECKLIST_12_ITEMS.length
                     ? trade.checklist_json
@@ -1738,12 +2291,46 @@ export function DashboardApp({ initialData }: { initialData: DashboardData }) {
                         onClick={() => setExpandedTradeId(isOpen ? null : trade.id)}
                         className="w-full px-5 py-3.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 text-left hover:bg-[var(--surface-hover)] transition cursor-pointer"
                       >
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="text-[14px] font-semibold text-[var(--foreground)]">{trade.pair}</span>
-                          <span className={`text-[12.5px] font-medium ${trade.direction === "Achat" ? "text-[var(--success)]" : "text-[var(--danger)]"}`}>
-                            {trade.direction} · {trade.timeframe}
-                          </span>
-                          <span className="text-[12px] text-[var(--text-muted)]">{trade.structure_2} · {trade.foundation}</span>
+                        <div className="flex flex-wrap items-center gap-3">
+                          {(trade.img_entry || trade.img_management || trade.img_exit) && (
+                            <span
+                              role="button"
+                              tabIndex={0}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setLightboxImg({
+                                  title: `${trade.pair} · ${trade.direction} ${trade.timeframe}`,
+                                  src: (trade.img_entry || trade.img_management || trade.img_exit)!,
+                                });
+                              }}
+                              onKeyDown={(e) => {
+                                if (e.key === "Enter" || e.key === " ") {
+                                  e.preventDefault();
+                                  e.stopPropagation();
+                                  setLightboxImg({
+                                    title: `${trade.pair} · ${trade.direction} ${trade.timeframe}`,
+                                    src: (trade.img_entry || trade.img_management || trade.img_exit)!,
+                                  });
+                                }
+                              }}
+                              title="Voir la capture TradingView en grand"
+                              className="shrink-0 overflow-hidden rounded-[8px] border border-[var(--border-control)] bg-[var(--input-bg)] cursor-zoom-in"
+                            >
+                              {/* eslint-disable-next-line @next/next/no-img-element */}
+                              <img
+                                src={(trade.img_entry || trade.img_management || trade.img_exit)!}
+                                alt={`Graphique ${trade.pair}`}
+                                className="h-10 w-16 object-cover"
+                              />
+                            </span>
+                          )}
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="text-[14px] font-semibold text-[var(--foreground)]">{trade.pair}</span>
+                            <span className={`text-[12.5px] font-medium ${trade.direction === "Achat" ? "text-[var(--success)]" : "text-[var(--danger)]"}`}>
+                              {trade.direction} · {trade.timeframe}
+                            </span>
+                            <span className="text-[12px] text-[var(--text-muted)]">{trade.structure_2} · {trade.foundation}</span>
+                          </div>
                         </div>
 
                         <div className="flex items-center gap-2.5">
@@ -1767,6 +2354,24 @@ export function DashboardApp({ initialData }: { initialData: DashboardData }) {
                       {isOpen && (
                         <div className="px-5 pb-5 pt-4 border-t border-[var(--border-subtle)] space-y-4">
                           <div className="flex flex-wrap items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => openChartTab(trade.pair, trade.timeframe)}
+                              className="btn-surface inline-flex items-center gap-1.5 h-8 px-3 text-[12px] font-medium cursor-pointer"
+                            >
+                              <ChartsNavIcon className="size-3.5" />
+                              Voir graphique
+                            </button>
+                            {trade.status === "Observation" && (
+                              <button
+                                type="button"
+                                onClick={() => patchTrade(trade.id, { status: "En cours" }, "Passé en trade en cours — tu peux maintenant renseigner Entrée, SL et TP.")}
+                                className="btn-jade inline-flex items-center gap-1.5 h-8 px-3 text-[12px] font-medium cursor-pointer"
+                              >
+                                <PlayCircle className="size-3.5" />
+                                Passer en trade en cours
+                              </button>
+                            )}
                             {trade.status === "En cours" && (
                               <>
                                 <button
@@ -1802,6 +2407,16 @@ export function DashboardApp({ initialData }: { initialData: DashboardData }) {
                                 >
                                   {trade.is_breakeven ? "Retirer BE" : "Passer à BE"}
                                 </button>
+                                {trade.mt5_ticket && (
+                                  <button
+                                    type="button"
+                                    disabled={busy === `mt5-act-${trade.id}`}
+                                    onClick={() => void runMt5PositionAction(trade, "close")}
+                                    className="h-8 px-3 rounded-[8px] border border-[var(--danger-border)] bg-[var(--danger-bg)] text-[var(--danger)] text-[12px] font-semibold disabled:opacity-50 cursor-pointer"
+                                  >
+                                    {busy === `mt5-act-${trade.id}` ? "Clôture MT5…" : "Clôturer sur MT5"}
+                                  </button>
+                                )}
                               </>
                             )}
                             <button
@@ -1829,6 +2444,122 @@ export function DashboardApp({ initialData }: { initialData: DashboardData }) {
                               <Trash2 className="size-3.5" />
                             </button>
                           </div>
+
+                          {/* Niveaux & Calculateur de position (actif dès que le trade est En cours, juste au-dessus de la checklist 12 points) */}
+                          {trade.status === "En cours" && (() => {
+                            const draft = tradeLevelsDraft[trade.id] ?? {
+                              entry: trade.entry_price != null ? String(trade.entry_price) : "",
+                              sl: trade.stop_loss != null ? String(trade.stop_loss) : "",
+                              tp: trade.take_profit != null ? String(trade.take_profit) : "",
+                            };
+                            const eNum = draft.entry.trim() ? Number(draft.entry.replace(",", ".")) : null;
+                            const sNum = draft.sl.trim() ? Number(draft.sl.replace(",", ".")) : null;
+                            const tNum = draft.tp.trim() ? Number(draft.tp.replace(",", ".")) : null;
+                            const riskAmt = Number(trade.risk_amount || risk.currentRiskAmount);
+                            const sizing =
+                              eNum && sNum && Number.isFinite(eNum) && Number.isFinite(sNum) && eNum !== sNum
+                                ? estimateLotSize(trade.pair, eNum, sNum, riskAmt)
+                                : null;
+                            const rr =
+                              eNum && sNum && tNum && Math.abs(eNum - sNum) > 0
+                                ? Number((Math.abs(tNum - eNum) / Math.abs(eNum - sNum)).toFixed(2))
+                                : null;
+                            const setField = (field: "entry" | "sl" | "tp", val: string) =>
+                              setTradeLevelsDraft((prev) => ({
+                                ...prev,
+                                [trade.id]: { ...draft, [field]: val },
+                              }));
+
+                            return (
+                              <div className="rounded-[12px] border border-[var(--border)] bg-[var(--surface-inset)] p-4 space-y-3">
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                  <span className="text-[12.5px] font-semibold text-[var(--foreground)]">
+                                    Niveaux &amp; Taille de position MT5
+                                  </span>
+                                  <span className="text-[11.5px] font-mono text-[var(--text-muted)]">
+                                    Risque alloué : {trade.risk_pct} % ({formatEur(riskAmt)})
+                                  </span>
+                                </div>
+                                <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5 items-end">
+                                  <div>
+                                    <label className="block text-[11.5px] text-[var(--text-secondary)] mb-1">Entrée</label>
+                                    <input
+                                      type="text"
+                                      inputMode="decimal"
+                                      value={draft.entry}
+                                      onChange={(e) => setField("entry", e.target.value)}
+                                      placeholder="1.08500"
+                                      className="w-full h-9 rounded-[8px] border border-[var(--border-control)] bg-[var(--surface)] px-2.5 text-[12.5px] font-mono text-[var(--foreground)]"
+                                    />
+                                  </div>
+                                  <div>
+                                    <label className="block text-[11.5px] text-[var(--text-secondary)] mb-1">Stop Loss (SL)</label>
+                                    <input
+                                      type="text"
+                                      inputMode="decimal"
+                                      value={draft.sl}
+                                      onChange={(e) => setField("sl", e.target.value)}
+                                      placeholder="1.08150"
+                                      className="w-full h-9 rounded-[8px] border border-[var(--border-control)] bg-[var(--surface)] px-2.5 text-[12.5px] font-mono text-[var(--foreground)]"
+                                    />
+                                  </div>
+                                  <div>
+                                    <label className="block text-[11.5px] text-[var(--text-secondary)] mb-1">Take Profit (TP)</label>
+                                    <input
+                                      type="text"
+                                      inputMode="decimal"
+                                      value={draft.tp}
+                                      onChange={(e) => setField("tp", e.target.value)}
+                                      placeholder="1.09500"
+                                      className="w-full h-9 rounded-[8px] border border-[var(--border-control)] bg-[var(--surface)] px-2.5 text-[12.5px] font-mono text-[var(--foreground)]"
+                                    />
+                                  </div>
+                                  <button
+                                    type="button"
+                                    disabled={busy === `mt5-act-${trade.id}`}
+                                    onClick={() => {
+                                      if (trade.mt5_ticket && sNum && tNum) {
+                                        void runMt5PositionAction(trade, "modify_sltp", { sl: sNum, tp: tNum });
+                                      } else {
+                                        patchTrade(
+                                          trade.id,
+                                          {
+                                            entry_price: eNum,
+                                            stop_loss: sNum,
+                                            take_profit: tNum,
+                                            lot_size: sizing?.lotSize ?? trade.lot_size,
+                                          },
+                                          "Niveaux et lot MT5 enregistrés."
+                                        );
+                                      }
+                                    }}
+                                    className="btn-jade h-9 px-3 text-[12px] font-medium disabled:opacity-50 cursor-pointer"
+                                  >
+                                    {trade.mt5_ticket
+                                      ? busy === `mt5-act-${trade.id}`
+                                        ? "Synchro MT5…"
+                                        : "Appliquer SL/TP sur MT5"
+                                      : "Enregistrer niveaux"}
+                                  </button>
+                                </div>
+                                {sizing && (
+                                  <div className="flex flex-wrap items-center gap-4 text-[12px] font-mono pt-1">
+                                    <span className="text-[var(--text-secondary)]">
+                                      SL : <strong className="text-[var(--foreground)]">{sizing.slPips} pips</strong>
+                                    </span>
+                                    <span className="text-[var(--brand-text)]">
+                                      Lot MT5 : <strong>{sizing.lotSize}</strong>
+                                    </span>
+                                    {rr !== null && (
+                                      <span className={rr >= 2.5 ? "text-[var(--success)]" : "text-[var(--warning)]"}>
+                                        Ratio : <strong>{rr} R</strong>
+                                      </span>
+                                    )}
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })()}
 
                           <div className="space-y-2">
                             <div className="flex items-center justify-between text-[12px]">
@@ -1863,7 +2594,24 @@ export function DashboardApp({ initialData }: { initialData: DashboardData }) {
                                 { imgKey: "img_exit", noteKey: "notes_exit", label: "Graphique de clôture de position", imgVal: trade.img_exit, noteVal: trade.notes_exit },
                               ] as const
                             ).map((sec) => (
-                              <div key={sec.imgKey} className="rounded-[10px] border border-[var(--border)] bg-[var(--sidebar)] p-3 space-y-2">
+                              <div
+                                key={sec.imgKey}
+                                onPaste={(e) => {
+                                  const items = e.clipboardData?.items;
+                                  if (!items) return;
+                                  for (const item of items) {
+                                    if (item.type.startsWith("image/")) {
+                                      const f = item.getAsFile();
+                                      if (f) {
+                                        e.preventDefault();
+                                        handleImageUpload(trade.id, sec.imgKey, f);
+                                        break;
+                                      }
+                                    }
+                                  }
+                                }}
+                                className="rounded-[12px] border border-[var(--border)] bg-[var(--surface-inset)] p-3 space-y-2"
+                              >
                                 <div className="flex items-center justify-between gap-2">
                                   <label className="text-[12px] font-semibold text-[var(--foreground)]">{sec.label}</label>
                                   {sec.imgVal && (
@@ -1887,19 +2635,33 @@ export function DashboardApp({ initialData }: { initialData: DashboardData }) {
                                     <img src={sec.imgVal} alt={sec.label} className="w-full h-32 object-cover" />
                                   </button>
                                 ) : (
-                                  <label className="flex flex-col items-center justify-center h-28 rounded-[8px] border border-dashed border-[var(--border-control)] bg-[var(--surface)] text-[12px] text-[var(--text-muted)] hover:border-[#007F5F] hover:text-[var(--brand-text)] transition cursor-pointer">
-                                    <ImagePlus className="size-4 mb-1" />
-                                    <span>Ajouter une capture</span>
-                                    <input
-                                      type="file"
-                                      accept="image/*"
-                                      className="hidden"
-                                      onChange={(e) => {
-                                        const f = e.target.files?.[0];
-                                        if (f) handleImageUpload(trade.id, sec.imgKey, f);
-                                      }}
-                                    />
-                                  </label>
+                                  <div className="flex flex-col items-center justify-center gap-2 h-28 rounded-[10px] border border-dashed border-[var(--border-control)] bg-[var(--surface)] px-2 text-[12px] text-[var(--text-muted)]">
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        void pasteImageFromClipboard((_dataUrl, file) => {
+                                          if (file) handleImageUpload(trade.id, sec.imgKey, file);
+                                        })
+                                      }
+                                      className="btn-surface inline-flex items-center gap-1.5 h-7 px-2.5 text-[11.5px] font-medium cursor-pointer"
+                                    >
+                                      <Copy className="size-3 text-[var(--brand-primary)]" />
+                                      Coller (Ctrl+V)
+                                    </button>
+                                    <label className="inline-flex items-center gap-1 text-[11.5px] hover:text-[var(--brand-text)] transition cursor-pointer">
+                                      <ImagePlus className="size-3" />
+                                      <span>ou importer</span>
+                                      <input
+                                        type="file"
+                                        accept="image/*"
+                                        className="hidden"
+                                        onChange={(e) => {
+                                          const f = e.target.files?.[0];
+                                          if (f) handleImageUpload(trade.id, sec.imgKey, f);
+                                        }}
+                                      />
+                                    </label>
+                                  </div>
                                 )}
 
                                 <textarea
@@ -1925,7 +2687,10 @@ export function DashboardApp({ initialData }: { initialData: DashboardData }) {
                     Aucun trade enregistré. Clique sur « J&apos;ai pris ce trade » depuis le Pipeline ou crée un trade manuel.
                   </div>
                 )}
-              </div>
+                    </div>
+                  </>
+                );
+              })()}
             </div>
           )}
 
@@ -2159,7 +2924,7 @@ export function DashboardApp({ initialData }: { initialData: DashboardData }) {
                   }`}
                 >
                   <span className="relative">
-                    <Icon className="size-5" strokeWidth={isActive ? 2 : 1.7} />
+                    <Icon active={isActive} className="size-5" />
                     {item.badge !== undefined && (
                       <span className="absolute -right-3 -top-2 min-w-4 rounded-full bg-[var(--brand-soft)] px-1 text-center text-[10px] leading-4 text-[var(--brand-text)]">
                         {item.badge}

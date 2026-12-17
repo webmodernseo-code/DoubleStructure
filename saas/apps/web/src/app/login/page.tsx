@@ -1,13 +1,24 @@
 "use client";
 
-import { FormEvent, useState } from "react";
+import { FormEvent, useEffect, useState } from "react";
 import { Eye, EyeOff, Lock } from "lucide-react";
+import { BrandLogo } from "@/components/BrandLogo";
 
 export default function LoginPage() {
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (
+      process.env.NODE_ENV === "development" &&
+      ["localhost", "127.0.0.1"].includes(window.location.hostname) &&
+      process.env.NEXT_PUBLIC_LOCAL_DEV_PASSWORD
+    ) {
+      setPassword(process.env.NEXT_PUBLIC_LOCAL_DEV_PASSWORD);
+    }
+  }, []);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -32,52 +43,35 @@ export default function LoginPage() {
   }
 
   return (
-    <main className="relative min-h-screen w-full overflow-hidden bg-[#0C0D10] text-[#F2F4F7] flex flex-col justify-between px-5 py-6 sm:px-10 sm:py-8">
-      {/* Subtle atmospheric top-left & center spotlights */}
+    <main className="relative min-h-screen w-full overflow-hidden bg-[#080A09] text-[#F1F5F3] flex flex-col justify-between px-5 py-6 sm:px-10 sm:py-8">
+      {/* Atmospheric Jade-Obsidian spotlights crafted for AutoCall green */}
       <div
         aria-hidden="true"
         className="pointer-events-none absolute inset-0"
         style={{
           background:
-            "radial-gradient(ellipse 58% 42% at 14% 0%, rgba(56, 102, 188, 0.22), transparent 72%), radial-gradient(ellipse 36% 32% at 50% 0%, rgba(255, 255, 255, 0.06), transparent 70%)",
+            "radial-gradient(ellipse 62% 46% at 12% 0%, rgba(0, 127, 95, 0.28), transparent 72%), radial-gradient(ellipse 40% 34% at 50% 0%, rgba(0, 168, 126, 0.10), transparent 70%), radial-gradient(ellipse 50% 40% at 88% 100%, rgba(0, 95, 71, 0.12), transparent 70%)",
         }}
       />
 
-      {/* Top-left brand mark */}
-      <header className="relative z-10 flex items-center">
-        <div className="inline-flex items-center gap-2.5">
-          <span className="inline-flex size-8 items-center justify-center rounded-[9px] border border-white/10 bg-white/[0.04] text-white">
-            <svg
-              aria-hidden="true"
-              viewBox="0 0 24 24"
-              className="size-4"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2.1"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            >
-              <path d="M4 17l5-5 4 4 7-9" />
-              <path d="M15 7h5v5" />
-            </svg>
-          </span>
-          <span className="text-[15px] font-semibold tracking-[-0.025em] text-white">
+      {/* Centered floating dark glass card with prominent centered logo above */}
+      <section className="relative z-10 my-auto flex w-full flex-col items-center justify-center py-8 gap-6">
+        <div className="flex flex-col items-center gap-2.5 text-center">
+          <BrandLogo className="size-16 drop-shadow-[0_10px_28px_rgba(0,127,95,0.4)]" />
+          <span className="text-[19px] font-semibold tracking-[-0.03em] text-[#F4F7F5]">
             Double Structure
           </span>
         </div>
-      </header>
 
-      {/* Centered floating dark glass card */}
-      <section className="relative z-10 my-auto flex w-full items-center justify-center py-8">
         <form
           onSubmit={submit}
-          className="w-full max-w-[400px] rounded-[20px] border border-white/[0.08] bg-[#14151A]/90 p-7 sm:p-9 shadow-[0_24px_60px_-15px_rgba(0,0,0,0.75)] backdrop-blur-md space-y-6"
+          className="w-full max-w-[400px] rounded-[20px] border border-[#22302B]/80 bg-[#0F1311]/92 p-7 sm:p-9 shadow-[0_24px_60px_-15px_rgba(0,0,0,0.8),inset_0_1px_0_rgba(255,255,255,0.05)] backdrop-blur-md space-y-6"
         >
-          <div className="space-y-2">
-            <h1 className="text-[24px] font-bold tracking-[-0.03em] text-white leading-tight">
+          <div className="space-y-1.5 text-center">
+            <h1 className="text-[22px] font-bold tracking-[-0.03em] text-[#F4F7F5] leading-tight">
               Bon retour
             </h1>
-            <p className="text-[13px] leading-relaxed text-[#8E95A2]">
+            <p className="text-[13px] leading-relaxed text-[#8C9993]">
               Accède à ton terminal privé pour piloter ton risque, ton pipeline MT5 et Paco.
             </p>
           </div>
@@ -96,13 +90,13 @@ export default function LoginPage() {
                 value={password}
                 onChange={(event) => setPassword(event.target.value)}
                 placeholder="Mot de passe du terminal"
-                className="w-full h-11 rounded-[11px] border border-white/[0.08] bg-[#1B1D24] px-3.5 pr-11 text-[13.5px] text-white placeholder:text-[#6B7280] focus:outline-none focus:border-[#3B76F6]/80 focus:ring-2 focus:ring-[#3B76F6]/20 transition"
+                className="w-full h-11 rounded-[11px] border border-[#222C28] bg-[#141A17] px-3.5 pr-11 text-[13.5px] text-[#F4F7F5] placeholder:text-[#65736D] focus:outline-none focus:border-[#007F5F] focus:ring-2 focus:ring-[#007F5F]/25 transition"
               />
               <button
                 type="button"
                 onClick={() => setShowPassword((v) => !v)}
                 aria-label={showPassword ? "Masquer le mot de passe" : "Afficher le mot de passe"}
-                className="absolute right-1.5 top-1/2 -translate-y-1/2 inline-flex size-8 items-center justify-center rounded-lg text-[#7B8290] hover:text-white transition cursor-pointer"
+                className="absolute right-1.5 top-1/2 -translate-y-1/2 inline-flex size-8 items-center justify-center rounded-lg text-[#75857E] hover:text-white transition cursor-pointer"
               >
                 {showPassword ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
               </button>
@@ -118,19 +112,19 @@ export default function LoginPage() {
           <button
             type="submit"
             disabled={busy}
-            className="w-full h-11 rounded-[11px] bg-gradient-to-b from-[#3B76F6] to-[#2459DF] text-[14px] font-semibold text-white shadow-[0_8px_24px_-6px_rgba(45,104,243,0.6),inset_0_1px_0_rgba(255,255,255,0.24)] hover:brightness-110 active:scale-[0.99] transition disabled:opacity-60 cursor-pointer"
+            className="w-full h-11 rounded-[11px] border border-[#009973]/30 bg-gradient-to-b from-[#007F5F] to-[#005740] text-[14px] font-semibold text-white shadow-[0_8px_24px_-6px_rgba(0,127,95,0.55),inset_0_1px_0_rgba(255,255,255,0.22)] hover:from-[#008F6B] hover:to-[#00664C] active:scale-[0.99] transition disabled:opacity-60 cursor-pointer"
           >
             {busy ? "Connexion…" : "Se connecter"}
           </button>
 
-          <div className="pt-2 border-t border-white/[0.06] flex items-center justify-center gap-1.5 text-[11.5px] text-[#7B8290]">
+          <div className="pt-2 border-t border-[#1D2723] flex items-center justify-center gap-1.5 text-[11.5px] text-[#75857E]">
             <Lock className="size-3.5 shrink-0" />
             <span>Session chiffrée · Ordres exclusivement manuels</span>
           </div>
         </form>
       </section>
 
-      <footer className="relative z-10 text-center text-[11.5px] text-[#555B66]">
+      <footer className="relative z-10 text-center text-[11.5px] text-[#52605A]">
         Double Structure · Terminal Swing Forex
       </footer>
     </main>

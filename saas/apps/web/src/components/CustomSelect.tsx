@@ -31,14 +31,14 @@ export function CustomSelect({ label, value, options, onChange, placeholder = "S
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
-        className="w-full h-10 px-3 rounded-[10px] border border-[var(--border)] bg-[var(--surface)] text-[13px] text-[var(--foreground)] flex items-center justify-between gap-2 hover:border-[var(--border-control)] transition cursor-pointer shadow-2xs"
+        className="w-full h-10 px-3 rounded-[10px] border border-[var(--border-control)] bg-[var(--input-bg)] text-[13px] text-[var(--foreground)] flex items-center justify-between gap-2 hover:border-[#464C5B] transition cursor-pointer shadow-2xs"
       >
         <span className="truncate font-medium">{value || placeholder}</span>
-        <ChevronDown className={`size-4 text-[var(--text-muted)] shrink-0 transition-transform ${open ? "rotate-180" : ""}`} />
+        <ChevronDown className={`size-4 text-[var(--text-secondary)] shrink-0 transition-transform ${open ? "rotate-180" : ""}`} />
       </button>
 
       {open && (
-        <div className="absolute left-0 right-0 mt-1.5 max-h-56 overflow-y-auto rounded-[12px] border border-[var(--border)] bg-[var(--surface)] p-1 shadow-xs z-40">
+        <div className="absolute left-0 right-0 mt-1.5 max-h-56 overflow-y-auto rounded-[12px] border border-[var(--border-control)] bg-[var(--surface-inset)] p-1 shadow-xs z-40">
           {options.map((opt) => {
             const selected = opt === value;
             return (

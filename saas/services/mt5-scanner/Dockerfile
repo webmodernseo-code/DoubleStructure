@@ -42,9 +42,9 @@ RUN set -eux; \
       "https://download.mql5.com/cdn/web/metaquotes.software.corp/mt5/mt5setup.exe" \
       --output /tmp/mt5setup.exe; \
     WINEDLLOVERRIDES="mscoree,mshtml=" xvfb-run -a wineboot --init; \
-    wineserver -w; \
+    timeout 20 wineserver -w || wineserver -k || true; \
     xvfb-run -a winecfg /v win10; \
-    wineserver -w; \
+    timeout 20 wineserver -w || wineserver -k || true; \
     echo '5da012101ba2e17113a9a1cd901e9ce1441086f2b7ecb5de06ec94163899a190  /tmp/python-installer.exe' | sha256sum --check -; \
     xvfb-run -a wine /tmp/python-installer.exe /quiet InstallAllUsers=0 PrependPath=0 Include_launcher=0 Include_test=0 TargetDir='C:\Python313'; \
     Xvfb :99 -screen 0 1024x768x24 & \
@@ -81,7 +81,7 @@ RUN set -eux; \
     rm -f /tmp/mt5setup.log; \
     xvfb-run -a wine 'C:\Python313\python.exe' -m pip install --no-index --find-links 'Z:\opt\mt5-wheels' -r 'Z:\opt\worker\requirements.txt'; \
     rm -f /tmp/python-installer.exe /tmp/mt5setup.exe; \
-    wineboot --shutdown
+    timeout 20 wineboot --shutdown || wineserver -k || true
 
 COPY --chown=worker:worker saas/services/mt5-scanner/scanner.py ./scanner.py
 COPY --chown=worker:worker saas/services/mt5-scanner/entrypoint.sh ./entrypoint.sh

@@ -12,9 +12,10 @@ export async function GET(req: NextRequest) {
 
   try {
     const sql = getSql();
-    const [settingsRows, trades] = await Promise.all([
+    const [settingsRows, trades, scanAccounts] = await Promise.all([
       sql`SELECT * FROM account_settings WHERE id = 1`,
       sql`SELECT * FROM trades`,
+      sql`SELECT id FROM mt5_accounts WHERE scan_enabled = true AND connection_status = 'connected' LIMIT 1`,
     ]);
     const settings = settingsRows[0] as AccountSettings | undefined;
     if (!settings) return NextResponse.json({ error: "Compte non configuré" }, { status: 503 });
@@ -26,6 +27,8 @@ export async function GET(req: NextRequest) {
       can_take_new_trade: risk.canTakeNewTrade,
       risk_block_reason: risk.blockReason,
       current_risk_amount_eur: risk.currentRiskAmount,
+      current_risk_pct: risk.currentRiskPct,
+      scan_account_id: scanAccounts[0]?.id ?? null,
       initial_capital_eur: risk.initialCapital,
     }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {

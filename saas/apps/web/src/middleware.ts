@@ -34,6 +34,8 @@ export async function middleware(req: NextRequest) {
       ((pathname === "/api/opportunities" && req.method === "POST") ||
        (pathname === "/api/scanner/config" && req.method === "GET") ||
        (pathname === "/api/scanner/heartbeat" && req.method === "POST") ||
+       (pathname === "/api/mt5/accounts/worker" && ["GET", "PATCH"].includes(req.method)) ||
+       (pathname === "/api/mt5/accounts/credentials" && req.method === "GET") ||
        pathname === "/api/alerts/send" ||
        (pathname === "/api/mt5/orders" && ["GET", "PATCH"].includes(req.method)))) {
     return NextResponse.next();

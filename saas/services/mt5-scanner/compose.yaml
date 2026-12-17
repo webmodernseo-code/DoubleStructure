@@ -8,10 +8,7 @@ services:
     environment:
       SAAS_API_URL: ${SAAS_API_URL:-https://doublestructure.webmodernseo.co}
       SCANNER_API_KEY: ${SCANNER_API_KEY:?Set the same secret as the SaaS web app}
-      MT5_EXPECTED_SERVER: ${MT5_EXPECTED_SERVER:-MetaQuotes-Demo}
-      MT5_EXPECTED_LOGIN: ${MT5_EXPECTED_LOGIN:?Set the demo MT5 login}
-      MT5_PASSWORD: ${MT5_PASSWORD:?Set the demo MT5 password as a secret}
-      MT5_ORDERS_ENABLED: "false"
+      MT5_ORDERS_ENABLED: ${MT5_ORDERS_ENABLED:-true}
       SCAN_INTERVAL_HOURS: ${SCAN_INTERVAL_HOURS:-1}
       MT5_SYMBOL_SUFFIX: ${MT5_SYMBOL_SUFFIX:-}
     healthcheck:

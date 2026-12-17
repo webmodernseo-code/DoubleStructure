@@ -25,9 +25,6 @@ load_dotenv()
 SAAS_API_URL = os.getenv("SAAS_API_URL", "https://doublestructure.webmodernseo.co").rstrip("/")
 SCANNER_API_KEY = os.getenv("SCANNER_API_KEY", "ds-mt5-secret-change-me")
 SYMBOL_SUFFIX = os.getenv("MT5_SYMBOL_SUFFIX", "")
-EXPECTED_MT5_SERVER = os.getenv("MT5_EXPECTED_SERVER", "MetaQuotes-Demo")
-EXPECTED_MT5_LOGIN = os.getenv("MT5_EXPECTED_LOGIN", "").strip()
-MT5_PASSWORD = os.getenv("MT5_PASSWORD", "")
 MT5_TERMINAL_PATH = os.getenv("MT5_TERMINAL_PATH", "").strip()
 MT5_ORDERS_ENABLED = os.getenv("MT5_ORDERS_ENABLED", "false").strip().lower() in {"1", "true", "yes"}
 DEFAULT_INTERVAL_HOURS = max(0.5, float(os.getenv("SCAN_INTERVAL_HOURS", "1.0")))
@@ -61,26 +58,34 @@ def validate_worker_connection():
         raise RuntimeError("SAAS_API_URL doit utiliser HTTPS (HTTP est permis uniquement en local).")
     if not endpoint.hostname:
         raise RuntimeError("SAAS_API_URL invalide")
-    if not EXPECTED_MT5_LOGIN.isdigit():
-        raise RuntimeError("MT5_EXPECTED_LOGIN doit être le numéro du compte démo.")
-    if not MT5_PASSWORD:
-        raise RuntimeError("MT5_PASSWORD manquant : ajoute le mot de passe du compte démo comme secret Coolify.")
     if not SCANNER_API_KEY or SCANNER_API_KEY in {
         "ds-mt5-secret-change-me", "change-this-secret-token", "generate-a-long-random-secret"
     }:
         raise RuntimeError("SCANNER_API_KEY manquante ou valeur exemple non remplacée")
 
 
-def initialize_mt5():
+def get_mt5_account_credentials(account_id: int):
+    response = requests.get(
+        f"{SAAS_API_URL}/api/mt5/accounts/credentials",
+        params={"id": int(account_id)},
+        headers={"x-scanner-key": SCANNER_API_KEY}, timeout=15,
+    )
+    response.raise_for_status()
+    return response.json()["account"]
+
+
+def initialize_mt5(account):
     if mt5 is None:
         raise RuntimeError("Le package MetaTrader5 n'est pas installé dans l'environnement du worker.")
+    if not account or not str(account.get("login", "")).isdigit() or not account.get("password") or not account.get("server"):
+        raise RuntimeError("Les identifiants MT5 de ce compte sont incomplets.")
     args = {"timeout": 90000}
     if MT5_TERMINAL_PATH:
         args["path"] = MT5_TERMINAL_PATH
     args.update({
-        "login": int(EXPECTED_MT5_LOGIN),
-        "password": MT5_PASSWORD,
-        "server": EXPECTED_MT5_SERVER,
+        "login": int(account["login"]),
+        "password": account["password"],
+        "server": account["server"],
         "portable": True,
     })
     return mt5.initialize(**args)
@@ -95,15 +100,7 @@ def verify_worker_dependencies():
     if response.status_code == 401:
         raise RuntimeError("La clé SCANNER_API_KEY ne correspond pas à celle de Coolify (HTTP 401).")
     response.raise_for_status()
-    if not initialize_mt5():
-        raise RuntimeError(f"Impossible de se connecter à MT5 : {mt5.last_error()}")
-    try:
-        account = mt5.account_info()
-        if not is_expected_demo_account(account):
-            raise RuntimeError("MT5 ne présente pas le compte démo attendu.")
-        print(f"MT5 connecté : compte démo {account.login} sur {account.server} (ordres actifs : {MT5_ORDERS_ENABLED})")
-    finally:
-        mt5.shutdown()
+    print(f"SaaS accessible ; worker prêt (exécution manuelle activée : {MT5_ORDERS_ENABLED}).")
 
 
 def is_valid_paris_window(now_paris: datetime) -> bool:
@@ -129,10 +126,60 @@ def get_worker_config(force: bool = False):
     return _CONFIG_CACHE
 
 
-def is_expected_demo_account(account) -> bool:
-    if not account or account.trade_mode != mt5.ACCOUNT_TRADE_MODE_DEMO or account.server != EXPECTED_MT5_SERVER:
-        return False
-    return bool(EXPECTED_MT5_LOGIN) and str(account.login) == EXPECTED_MT5_LOGIN
+def is_matching_mt5_account(account, expected) -> bool:
+    return bool(account and expected and str(account.login) == str(expected.get("login"))
+                and account.server == expected.get("server"))
+
+
+def account_mode_name(account):
+    if account.trade_mode == mt5.ACCOUNT_TRADE_MODE_DEMO:
+        return "demo"
+    if account.trade_mode == mt5.ACCOUNT_TRADE_MODE_CONTEST:
+        return "contest"
+    if account.trade_mode == mt5.ACCOUNT_TRADE_MODE_REAL:
+        return "real"
+    return None
+
+
+def process_mt5_account_checks():
+    if mt5 is None:
+        return
+    try:
+        response = requests.get(
+            f"{SAAS_API_URL}/api/mt5/accounts/worker",
+            headers={"x-scanner-key": SCANNER_API_KEY}, timeout=15,
+        )
+        response.raise_for_status()
+        accounts = response.json().get("accounts", [])
+    except Exception:
+        return
+
+    for expected in accounts:
+        result = {"account_id": int(expected["id"]), "status": "failed"}
+        try:
+            if not initialize_mt5(expected):
+                raise RuntimeError("Connexion MT5 refusée.")
+            account = mt5.account_info()
+            if not is_matching_mt5_account(account, expected):
+                raise RuntimeError("Le login ou le serveur MT5 ne correspond pas au compte demandé.")
+            result.update({
+                "status": "connected",
+                "account_mode": account_mode_name(account),
+                "currency": account.currency,
+                "balance": float(account.balance),
+            })
+        except Exception:
+            result["status"] = "failed"
+        finally:
+            if mt5 is not None:
+                mt5.shutdown()
+        try:
+            requests.patch(
+                f"{SAAS_API_URL}/api/mt5/accounts/worker",
+                json=result, headers={"x-scanner-key": SCANNER_API_KEY}, timeout=15,
+            ).raise_for_status()
+        except requests.RequestException:
+            pass
 
 
 def analyze_dataframe(pair: str, tf_name: str, df: pd.DataFrame, swap_long: float, swap_short: float):
@@ -278,14 +325,20 @@ def run_scan_once(force: bool = False):
         print(f"[{now_paris.strftime('%H:%M')}] Hors fenêtre 8h–21h Paris — scan ignoré.")
         return
 
-    if not initialize_mt5():
-        raise RuntimeError(f"Impossible de se connecter à MetaTrader 5 : {mt5.last_error()}")
+    config = get_worker_config(force=True)
+    scan_account_id = config.get("scan_account_id")
+    if not scan_account_id:
+        print("Aucun compte MT5 connecté et choisi pour les scans ; scan ignoré.")
+        return
+    expected = get_mt5_account_credentials(int(scan_account_id))
+    if not initialize_mt5(expected):
+        raise RuntimeError("Impossible de connecter le compte MT5 choisi pour les scans.")
 
     detected = []
     symbols_scanned = 0
     try:
         account = mt5.account_info()
-        if not is_expected_demo_account(account):
+        if not is_matching_mt5_account(account, expected):
             raise RuntimeError("Compte MT5 refusÃ© : seul le compte dÃ©mo configurÃ© est autorisÃ©")
         for pair in PAIRS_28:
             symbol = pair.replace("/", "") + SYMBOL_SUFFIX
@@ -340,7 +393,7 @@ def run_scan_once(force: bool = False):
 
 
 def process_mt5_order_queue():
-    """Exécute sur le compte démo MT5 les ordres envoyés depuis le SaaS (apparaissent instantanément sur MT5 mobile)."""
+    """Exécute uniquement les demandes confirmées manuellement dans le SaaS."""
     if mt5 is None or not MT5_ORDERS_ENABLED:
         return
     try:
@@ -358,14 +411,14 @@ def process_mt5_order_queue():
     except Exception:
         return
 
-    if not initialize_mt5():
-        return
-
     try:
         for candidate in orders:
+            expected = get_mt5_account_credentials(int(candidate["mt5_account_id"]))
+            if not initialize_mt5(expected):
+                continue
             account = mt5.account_info()
-            if not is_expected_demo_account(account):
-                return
+            if not is_matching_mt5_account(account, expected):
+                continue
             def transition(status, **fields):
                 return requests.patch(
                     f"{SAAS_API_URL}/api/mt5/orders",
@@ -376,14 +429,17 @@ def process_mt5_order_queue():
             if claim.status_code != 200:
                 continue
             order = claim.json()["order"]
+            if int(order.get("mt5_account_id") or 0) != int(expected["id"]):
+                transition("failed", error_message="Le compte choisi ne correspond plus à la demande.")
+                continue
             if not is_valid_paris_window(datetime.now(PARIS_TZ)):
                 transition("failed", error_message="Hors horaires autorisés ou mois exclu")
                 continue
             if not worker_config.get("can_take_new_trade"):
                 transition("failed", error_message=worker_config.get("risk_block_reason") or "Nouveaux trades bloqués")
                 continue
-            if account.currency != "EUR":
-                transition("failed", error_message="Devise du compte différente de l'euro")
+            if account.currency != "EUR" or float(account.balance or 0) <= 0:
+                transition("failed", error_message="Compte en EUR avec solde valide requis pour contrôler le risque.")
                 continue
             if order["pair"] not in PAIRS_28 or order["direction"] not in ("Achat", "Vente"):
                 transition("failed", error_message="Paire ou sens invalide")
@@ -415,16 +471,18 @@ def process_mt5_order_queue():
                 "volume": float(order["lot_size"]),
                 "type": order_type,
                 "price": price,
+                "sl": float(order["stop_loss"]),
+                "tp": float(order["take_profit"]),
                 "deviation": 20,
                 "magic": 202612,
-                "comment": "DoubleStructure SaaS",
+                "comment": "DoubleStructure manuel",
                 "type_time": mt5.ORDER_TIME_GTC,
-                "type_filling": mt5.ORDER_FILLING_IOC,
+                "type_filling": (
+                    mt5.ORDER_FILLING_IOC if info.filling_mode & mt5.SYMBOL_FILLING_IOC
+                    else mt5.ORDER_FILLING_FOK if info.filling_mode & mt5.SYMBOL_FILLING_FOK
+                    else mt5.ORDER_FILLING_RETURN
+                ),
             }
-            if order.get("stop_loss"):
-                req["sl"] = float(order["stop_loss"])
-            if order.get("take_profit"):
-                req["tp"] = float(order["take_profit"])
 
             sign = 1 if is_buy else -1
             risk = sign * (price - req.get("sl", price))
@@ -433,7 +491,11 @@ def process_mt5_order_queue():
                 transition("failed", error_message="SL ou ratio invalide")
                 continue
             cash_risk = mt5.order_calc_profit(order_type, symbol, float(order["lot_size"]), price, float(req["sl"]))
-            if cash_risk is None or cash_risk >= 0 or abs(cash_risk) > float(worker_config["current_risk_amount_eur"]) + 0.01:
+            risk_cap = min(
+                float(order.get("risk_cap_eur") or worker_config["current_risk_amount_eur"]),
+                float(account.balance) * float(worker_config["current_risk_pct"]) / 100,
+            )
+            if cash_risk is None or cash_risk >= 0 or abs(cash_risk) > risk_cap + 0.01:
                 transition("failed", error_message="Risque estimé MT5 supérieur au palier autorisé")
                 continue
             volume = float(order["lot_size"])
@@ -450,27 +512,30 @@ def process_mt5_order_queue():
                 continue
             checked = mt5.order_check(req)
             if checked is None or checked.retcode != 0:
-                transition("failed", error_message=f"Contrôle MT5 refusé : {checked.comment if checked else mt5.last_error()}")
+                transition("failed", error_message="La vérification préalable MT5 a refusé l'ordre.")
                 continue
             current = mt5.account_info()
-            if not is_expected_demo_account(current) or current.login != account.login:
-                transition("failed", error_message="Compte démo modifié")
-                return
+            if not is_matching_mt5_account(current, expected):
+                transition("failed", error_message="Le compte MT5 actif a changé depuis la vérification.")
+                continue
             result = mt5.order_send(req)
-            if result is not None and result.retcode == mt5.TRADE_RETCODE_DONE:
-                print(f"[MT5] Ordre exécuté : {symbol} {order['direction']} {order['lot_size']} lot (Ticket #{result.order})")
+            if result is not None and result.retcode in (mt5.TRADE_RETCODE_DONE, mt5.TRADE_RETCODE_DONE_PARTIAL):
+                ticket = int(result.order or result.deal or 0)
+                if ticket <= 0:
+                    transition("failed", error_message="MT5 n'a pas renvoyé de ticket vérifiable.")
+                    continue
+                print(f"[MT5] Ordre manuel exécuté : {symbol} {order['direction']} (ticket {ticket}).")
                 requests.patch(
                     f"{SAAS_API_URL}/api/mt5/orders",
-                    json={"id": int(order["id"]), "status": "executed", "mt5_ticket": int(result.order)},
+                    json={"id": int(order["id"]), "status": "executed", "mt5_ticket": ticket},
                     headers={"x-scanner-key": SCANNER_API_KEY},
                     timeout=15,
                 )
             else:
-                err_msg = str(result.comment if result else mt5.last_error())
-                print(f"[MT5] Échec ordre {symbol} : {err_msg}")
+                print(f"[MT5] Ordre refusé par le serveur MT5 ({symbol}).")
                 requests.patch(
                     f"{SAAS_API_URL}/api/mt5/orders",
-                    json={"id": int(order["id"]), "status": "failed", "error_message": err_msg},
+                    json={"id": int(order["id"]), "status": "failed", "error_message": "MT5 a refusé l'ordre. Vérifie les conditions du courtier."},
                     headers={"x-scanner-key": SCANNER_API_KEY},
                     timeout=15,
                 )
@@ -485,6 +550,7 @@ if __name__ == "__main__":
     last_scan_ts = 0.0
     while True:
         try:
+            process_mt5_account_checks()
             # 1) Vérifie la file d'ordres MT5 toutes les 10s (sync quasi instantanée vers MT5 mobile)
             process_mt5_order_queue()
 

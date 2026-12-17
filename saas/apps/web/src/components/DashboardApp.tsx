@@ -76,6 +76,19 @@ export interface AlertLogRow {
   created_at: string;
 }
 
+interface Mt5AccountRow {
+  id: number;
+  label: string;
+  login: string;
+  server: string;
+  account_mode: "demo" | "contest" | "real" | null;
+  currency: string | null;
+  balance: number | null;
+  connection_status: "not_tested" | "pending" | "connected" | "failed";
+  connection_message: string | null;
+  scan_enabled: boolean;
+}
+
 interface DashboardData {
   settings: AccountSettings;
   risk: RiskSummary;
@@ -183,6 +196,17 @@ export function DashboardApp({ initialData }: { initialData: DashboardData }) {
   const [expandedTradeId, setExpandedTradeId] = useState<number | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [toast, setToast] = useState<{ type: "ok" | "err"; text: string } | null>(null);
+  const [mt5Accounts, setMt5Accounts] = useState<Mt5AccountRow[]>([]);
+  const [mt5AccountForm, setMt5AccountForm] = useState({ label: "", login: "", server: "", password: "" });
+  const [orderDraft, setOrderDraft] = useState<{
+    tradeId: number;
+    pair: string;
+    direction: "Achat" | "Vente";
+    lotSize: number;
+    stopLoss: number;
+    takeProfit: number;
+  } | null>(null);
+  const [orderAccountId, setOrderAccountId] = useState("");
 
   const [capitalInput, setCapitalInput] = useState<string>(String(initialData.settings.initial_capital));
   const [accountNameInput, setAccountNameInput] = useState<string>(initialData.settings.account_name);
@@ -216,6 +240,91 @@ export function DashboardApp({ initialData }: { initialData: DashboardData }) {
   const notify = (type: "ok" | "err", text: string) => {
     setToast({ type, text });
     setTimeout(() => setToast(null), 4000);
+  };
+
+  const loadMt5Accounts = async () => {
+    const res = await fetch("/api/mt5/accounts", { cache: "no-store" });
+    const json = await res.json();
+    if (!res.ok) throw new Error(json.error || "Comptes MT5 indisponibles.");
+    const accounts = (Array.isArray(json.accounts) ? json.accounts : []) as Mt5AccountRow[];
+    setMt5Accounts(accounts);
+    return accounts;
+  };
+
+  useEffect(() => {
+    void loadMt5Accounts().catch(() => undefined);
+  }, []);
+
+  const saveMt5Account = async () => {
+    setBusy("mt5-account-save");
+    try {
+      const res = await fetch("/api/mt5/accounts", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(mt5AccountForm),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || "Enregistrement du compte MT5 impossible.");
+      setMt5AccountForm({ label: "", login: "", server: "", password: "" });
+      await loadMt5Accounts();
+      notify("ok", "Compte enregistré. Lance son test de connexion.");
+    } catch (e) {
+      notify("err", e instanceof Error ? e.message : "Erreur d'enregistrement MT5.");
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const testMt5Account = async (id: number) => {
+    setBusy(`mt5-test-${id}`);
+    try {
+      const res = await fetch("/api/mt5/accounts/test", {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ account_id: id }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || "Test MT5 impossible.");
+      for (let attempt = 0; attempt < 60; attempt++) {
+        await new Promise((resolve) => setTimeout(resolve, 2000));
+        const accounts = await loadMt5Accounts();
+        const result = accounts.find((row) => row.id === id);
+        if (result && result.connection_status !== "pending") {
+          if (result.connection_status === "connected") notify("ok", `Connexion vérifiée : ${result.login} · ${result.server}.`);
+          else notify("err", result.connection_message || "Connexion MT5 refusée.");
+          return;
+        }
+      }
+      notify("err", "Le worker n'a pas répondu. Vérifie qu'il tourne dans Coolify.");
+    } catch (e) {
+      notify("err", e instanceof Error ? e.message : "Erreur de test MT5.");
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const chooseMt5ScanAccount = async (id: number) => {
+    try {
+      const res = await fetch("/api/mt5/accounts", {
+        method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ account_id: id }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || "Sélection du compte de scan impossible.");
+      await loadMt5Accounts();
+      notify("ok", "Compte choisi pour les scans.");
+    } catch (e) {
+      notify("err", e instanceof Error ? e.message : "Erreur de sélection.");
+    }
+  };
+
+  const removeMt5Account = async (account: Mt5AccountRow) => {
+    if (!window.confirm(`Retirer ${account.label} (${account.login} · ${account.server}) du SaaS ?`)) return;
+    try {
+      const res = await fetch(`/api/mt5/accounts?id=${account.id}`, { method: "DELETE" });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || "Retrait du compte impossible.");
+      await loadMt5Accounts();
+      notify("ok", "Compte MT5 retiré.");
+    } catch (e) {
+      notify("err", e instanceof Error ? e.message : "Erreur de retrait.");
+    }
   };
 
   const refresh = async () => {
@@ -441,7 +550,7 @@ export function DashboardApp({ initialData }: { initialData: DashboardData }) {
     }
   };
 
-  const sendOrderToMt5 = async (params: {
+  const sendOrderToMt5 = (params: {
     tradeId?: number;
     pair: string;
     direction: "Achat" | "Vente";
@@ -449,10 +558,30 @@ export function DashboardApp({ initialData }: { initialData: DashboardData }) {
     stopLoss?: number | null;
     takeProfit?: number | null;
   }) => {
+    if (!params.tradeId || params.stopLoss == null || params.takeProfit == null) return;
+    const connectedAccounts = mt5Accounts.filter((account) => account.connection_status === "connected");
+    if (!connectedAccounts.length) {
+      notify("err", "Ajoute puis teste un compte MT5 dans Paramètres avant d'envoyer un ordre.");
+      setTab("settings");
+      return;
+    }
+    setOrderAccountId(String(connectedAccounts[0].id));
+    setOrderDraft({
+      tradeId: params.tradeId, pair: params.pair, direction: params.direction,
+      lotSize: params.lotSize, stopLoss: params.stopLoss, takeProfit: params.takeProfit,
+    });
+  };
+
+  const confirmOrderToMt5 = async () => {
+    if (!orderDraft) return;
+    const account = mt5Accounts.find((row) => row.id === Number(orderAccountId) && row.connection_status === "connected");
+    if (!account) { notify("err", "Choisis un compte MT5 connecté."); return; }
     const confirmed = window.confirm(
-      `Envoyer cet ordre sur le compte MT5 démo ?\n\n${params.direction} ${params.pair}\nLot : ${params.lotSize}\nSL : ${params.stopLoss}\nTP : ${params.takeProfit}\n\nVérifie ces niveaux avant de confirmer.`
+      `CONFIRMATION FINALE — ${account.label}\nLogin : ${account.login}\nServeur : ${account.server}\nCompte : ${account.account_mode === "real" ? "RÉEL" : account.account_mode === "contest" ? "CONTEST" : "DÉMO"}\n\n${orderDraft.direction} ${orderDraft.pair}\nLot : ${orderDraft.lotSize}\nSL : ${orderDraft.stopLoss}\nTP : ${orderDraft.takeProfit}\n\nCette action transmettra un ordre à MT5.`
     );
     if (!confirmed) return;
+    const params = orderDraft;
+    setOrderDraft(null);
     setBusy(`mt5-${params.tradeId ?? params.pair}`);
     try {
       const res = await fetch("/api/mt5/orders", {
@@ -460,6 +589,7 @@ export function DashboardApp({ initialData }: { initialData: DashboardData }) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           trade_id: Number(params.tradeId),
+          mt5_account_id: account.id,
           pair: params.pair,
           direction: params.direction,
           lot_size: Number(params.lotSize),
@@ -471,7 +601,7 @@ export function DashboardApp({ initialData }: { initialData: DashboardData }) {
       if (!res.ok) throw new Error(json.error || "Erreur d'envoi MT5");
       const orderId = Number(json.order?.id);
       if (!Number.isSafeInteger(orderId) || orderId <= 0) throw new Error("Réponse MT5 invalide");
-      for (let attempt = 0; attempt < 15; attempt++) {
+      for (let attempt = 0; attempt < 60; attempt++) {
         await new Promise((resolve) => setTimeout(resolve, 2000));
         const statusResponse = await fetch(`/api/mt5/orders?id=${orderId}`);
         const statusJson = await statusResponse.json();
@@ -1673,6 +1803,42 @@ export function DashboardApp({ initialData }: { initialData: DashboardData }) {
                 </div>
               </div>
 
+              <div className="ac-card p-5 space-y-4">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <Activity className="size-4 text-[var(--brand-primary)]" />
+                    <h2 className="text-[14.5px] font-semibold text-[var(--foreground)]">Comptes MetaTrader 5</h2>
+                  </div>
+                  <span className="text-[11px] text-[var(--text-muted)]">Identifiants chiffrés</span>
+                </div>
+                <p className="text-[12px] text-[var(--text-muted)]">Ajoute les comptes que tu veux utiliser. Le mot de passe n'est jamais réaffiché. Seuls les comptes en EUR peuvent envoyer des ordres pour appliquer correctement le risque.</p>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <input aria-label="Nom du compte MT5" placeholder="Nom (ex. Démo principal)" value={mt5AccountForm.label} onChange={(e) => setMt5AccountForm({ ...mt5AccountForm, label: e.target.value })} className="h-9 rounded-[8px] border border-[var(--border-control)] bg-[var(--surface)] px-3 text-[12px]" />
+                  <input aria-label="Login MT5" inputMode="numeric" placeholder="Login MT5" value={mt5AccountForm.login} onChange={(e) => setMt5AccountForm({ ...mt5AccountForm, login: e.target.value })} className="h-9 rounded-[8px] border border-[var(--border-control)] bg-[var(--surface)] px-3 text-[12px]" />
+                  <input aria-label="Serveur MT5" placeholder="Serveur (ex. MetaQuotes-Demo)" value={mt5AccountForm.server} onChange={(e) => setMt5AccountForm({ ...mt5AccountForm, server: e.target.value })} className="h-9 rounded-[8px] border border-[var(--border-control)] bg-[var(--surface)] px-3 text-[12px]" />
+                  <input aria-label="Mot de passe MT5" type="password" autoComplete="new-password" placeholder="Mot de passe de trading" value={mt5AccountForm.password} onChange={(e) => setMt5AccountForm({ ...mt5AccountForm, password: e.target.value })} className="h-9 rounded-[8px] border border-[var(--border-control)] bg-[var(--surface)] px-3 text-[12px]" />
+                </div>
+                <button type="button" onClick={saveMt5Account} disabled={busy === "mt5-account-save" || !mt5AccountForm.password} className="btn-jade h-9 px-3.5 text-[12px] font-medium disabled:opacity-50">Enregistrer le compte</button>
+                {mt5Accounts.length === 0 ? <p className="rounded-lg bg-[var(--sidebar)] p-3 text-[12px] text-[var(--text-muted)]">Aucun compte MT5 ajouté.</p> : (
+                  <div className="space-y-2">
+                    {mt5Accounts.map((account) => (
+                      <div key={account.id} className="rounded-[10px] border border-[var(--border-subtle)] bg-[var(--sidebar)] p-3 space-y-2">
+                        <div className="flex flex-wrap items-start justify-between gap-2">
+                          <div><p className="text-[12.5px] font-semibold text-[var(--foreground)]">{account.label} · {account.login}</p><p className="text-[11.5px] text-[var(--text-muted)]">{account.server}{account.balance != null ? ` · ${new Intl.NumberFormat("fr-FR", { style: "currency", currency: account.currency || "EUR" }).format(Number(account.balance))}` : ""}</p></div>
+                          <span className={`text-[11px] font-medium ${account.connection_status === "connected" ? "text-[var(--success)]" : account.connection_status === "failed" ? "text-[var(--danger)]" : "text-[var(--text-muted)]"}`}>{account.connection_status === "connected" ? `Connecté · ${account.account_mode === "real" ? "RÉEL" : account.account_mode === "contest" ? "CONTEST" : "DÉMO"}` : account.connection_status === "pending" ? "Test en cours…" : account.connection_status === "failed" ? "Échec de connexion" : "À tester"}</span>
+                        </div>
+                        {account.connection_message && <p className="text-[11px] text-[var(--text-muted)]">{account.connection_message}</p>}
+                        <div className="flex flex-wrap gap-2">
+                          <button type="button" disabled={busy === `mt5-test-${account.id}`} onClick={() => testMt5Account(account.id)} className="btn-surface h-8 px-2.5 text-[11.5px]">{busy === `mt5-test-${account.id}` ? "Test…" : "Tester la connexion"}</button>
+                          {account.connection_status === "connected" && <button type="button" disabled={account.currency !== "EUR"} onClick={() => chooseMt5ScanAccount(account.id)} className={`h-8 px-2.5 rounded-lg text-[11.5px] ${account.scan_enabled ? "bg-[var(--brand-soft)] text-[var(--brand-text)]" : "btn-surface"}`}>{account.scan_enabled ? "Compte de scan" : "Utiliser pour les scans"}</button>}
+                          <button type="button" onClick={() => removeMt5Account(account)} className="h-8 px-2.5 rounded-lg text-[11.5px] text-[var(--danger)]">Retirer</button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
               <div className="ac-card p-5 space-y-3">
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2">
@@ -1742,6 +1908,32 @@ export function DashboardApp({ initialData }: { initialData: DashboardData }) {
           })}
         </ul>
       </nav>
+
+      {orderDraft && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4" role="dialog" aria-modal="true" aria-labelledby="mt5-order-title">
+          <div className="ac-card w-full max-w-lg space-y-4 p-5">
+            <div className="flex items-start justify-between gap-3">
+              <div><h2 id="mt5-order-title" className="text-[16px] font-semibold">Envoyer un ordre MT5</h2><p className="mt-1 text-[12px] text-[var(--text-muted)]">Vérifie le compte et les niveaux avant la confirmation finale.</p></div>
+              <button type="button" aria-label="Fermer" onClick={() => setOrderDraft(null)} className="rounded-lg p-1 hover:bg-[var(--surface-hover)]"><X className="size-4" /></button>
+            </div>
+            <label className="block text-[12px] font-medium">Compte destinataire
+              <select value={orderAccountId} onChange={(e) => setOrderAccountId(e.target.value)} className="mt-1 h-10 w-full rounded-lg border border-[var(--border-control)] bg-[var(--surface)] px-3 text-[13px]">
+                {mt5Accounts.filter((account) => account.connection_status === "connected").map((account) => <option key={account.id} value={account.id}>{account.label} · {account.login} · {account.server} · {account.account_mode === "real" ? "RÉEL" : account.account_mode === "contest" ? "CONTEST" : "DÉMO"}</option>)}
+              </select>
+            </label>
+            <div className="rounded-lg bg-[var(--sidebar)] p-3 text-[13px]">
+              <p className="font-semibold">{orderDraft.direction} {orderDraft.pair} · {orderDraft.lotSize} lot</p>
+              <p className="mt-1 text-[var(--text-muted)]">Stop loss : {orderDraft.stopLoss} · Take profit : {orderDraft.takeProfit}</p>
+            </div>
+            {mt5Accounts.find((account) => account.id === Number(orderAccountId))?.account_mode === "real" && <p className="rounded-lg border border-[var(--danger-border)] bg-[var(--danger-bg)] p-3 text-[12px] font-semibold text-[var(--danger)]">Compte réel sélectionné : l'ordre affectera de l'argent réel.</p>}
+            <p className="text-[11.5px] text-[var(--text-muted)]">Aucun ordre ne part avant le bouton ci-dessous et la confirmation finale avec le nom du compte.</p>
+            <div className="flex justify-end gap-2">
+              <button type="button" onClick={() => setOrderDraft(null)} className="btn-surface h-9 px-3 text-[12px]">Annuler</button>
+              <button type="button" disabled={!!busy?.startsWith("mt5-")} onClick={confirmOrderToMt5} className="btn-jade h-9 px-3.5 text-[12px] font-medium">Confirmer et envoyer</button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Studio d'analyse plein écran (En consultation — ne disparaît pas tant que tu ne valides pas) */}
       {studioOpp && (

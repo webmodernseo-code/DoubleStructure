@@ -214,6 +214,7 @@ export function DashboardApp({ initialData }: { initialData: DashboardData }) {
   const [accountNameInput, setAccountNameInput] = useState<string>(initialData.settings.account_name);
   const [baseRiskInput, setBaseRiskInput] = useState<string>(String(initialData.settings.base_risk_pct));
   const [scanHoursInput, setScanHoursInput] = useState<string>(String(initialData.settings.scan_interval_hours));
+  const [weeklyQuotaInput, setWeeklyQuotaInput] = useState<string>(String(initialData.settings.weekly_quota));
   const [emailInput, setEmailInput] = useState<string>(initialData.settings.alert_email);
 
   const [showNewTrade, setShowNewTrade] = useState(false);
@@ -903,23 +904,38 @@ export function DashboardApp({ initialData }: { initialData: DashboardData }) {
               <span className="font-mono font-medium text-[var(--foreground)]">{formatEur(risk.currentRiskAmount)}</span>
             </span>
 
-            {/* Compact Quota Selector + Pause in Topbar */}
+            {/* Compact Quota Stepper + Pause in Topbar */}
             <div className="hidden sm:inline-flex items-center rounded-lg border border-[var(--border)] bg-[var(--sidebar)] p-0.5 text-[12px]">
               <span className="px-2 text-[var(--text-muted)]">Semaine</span>
-              {[1, 2, 3].map((q) => (
-                <button
-                  key={q}
-                  type="button"
-                  onClick={() => updateSettings({ weekly_quota: q }, `Objectif semaine : max ${q}.`)}
-                    className={`px-2 py-1 rounded-md font-medium font-mono transition cursor-pointer ${
-                      settings.weekly_quota === q
-                        ? "pill-active"
-                        : "text-[var(--text-secondary)] hover:text-[var(--foreground)]"
-                    }`}
-                >
-                  {q}
-                </button>
-              ))}
+              <button
+                type="button"
+                aria-label="Diminuer le quota semaine"
+                disabled={settings.weekly_quota <= 1}
+                onClick={() => {
+                  const next = Math.max(1, settings.weekly_quota - 1);
+                  setWeeklyQuotaInput(String(next));
+                  updateSettings({ weekly_quota: next }, `Objectif semaine : max ${next}.`);
+                }}
+                className="inline-flex size-6 items-center justify-center rounded-md text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)] disabled:opacity-35 cursor-pointer"
+              >
+                −
+              </button>
+              <span className="min-w-[26px] text-center font-mono font-semibold text-[var(--foreground)] tabular-nums">
+                {settings.weekly_quota}
+              </span>
+              <button
+                type="button"
+                aria-label="Augmenter le quota semaine"
+                disabled={settings.weekly_quota >= 50}
+                onClick={() => {
+                  const next = Math.min(50, settings.weekly_quota + 1);
+                  setWeeklyQuotaInput(String(next));
+                  updateSettings({ weekly_quota: next }, `Objectif semaine : max ${next}.`);
+                }}
+                className="inline-flex size-6 items-center justify-center rounded-md text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)] disabled:opacity-35 cursor-pointer"
+              >
+                +
+              </button>
             </div>
 
             <button
@@ -1876,20 +1892,24 @@ export function DashboardApp({ initialData }: { initialData: DashboardData }) {
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-2 gap-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                     <div>
                       <label className="block text-[12px] font-medium text-[var(--foreground)] mb-1">Risque de base (%)</label>
-                      <input type="number" min={0.25} max={3} step={0.25} value={baseRiskInput} onChange={(e) => setBaseRiskInput(e.target.value)} className="w-full h-9 rounded-[8px] border border-[var(--border-control)] bg-[var(--surface)] px-3 text-[13px] font-mono" />
+                      <input type="number" min={0.25} max={3} step={0.25} value={baseRiskInput} onChange={(e) => setBaseRiskInput(e.target.value)} className="w-full h-9 rounded-[8px] border border-[var(--border-control)] bg-[var(--input-bg)] px-3 text-[13px] font-mono" />
+                    </div>
+                    <div>
+                      <label className="block text-[12px] font-medium text-[var(--foreground)] mb-1">Quota / semaine</label>
+                      <input type="number" min={1} max={50} step={1} value={weeklyQuotaInput} onChange={(e) => setWeeklyQuotaInput(e.target.value)} className="w-full h-9 rounded-[8px] border border-[var(--border-control)] bg-[var(--input-bg)] px-3 text-[13px] font-mono" />
                     </div>
                     <div>
                       <label className="block text-[12px] font-medium text-[var(--foreground)] mb-1">Scan MT5 (heures, ≥ 0.5)</label>
-                      <input type="number" min={0.5} max={4} step={0.5} value={scanHoursInput} onChange={(e) => setScanHoursInput(e.target.value)} className="w-full h-9 rounded-[8px] border border-[var(--border-control)] bg-[var(--surface)] px-3 text-[13px] font-mono" />
+                      <input type="number" min={0.5} max={24} step={0.5} value={scanHoursInput} onChange={(e) => setScanHoursInput(e.target.value)} className="w-full h-9 rounded-[8px] border border-[var(--border-control)] bg-[var(--input-bg)] px-3 text-[13px] font-mono" />
                     </div>
                   </div>
 
                   <div>
                     <label className="block text-[12px] font-medium text-[var(--foreground)] mb-1">Email alertes (Resend)</label>
-                    <input type="email" value={emailInput} onChange={(e) => setEmailInput(e.target.value)} className="w-full h-9 rounded-[8px] border border-[var(--border-control)] bg-[var(--surface)] px-3 text-[13px]" />
+                    <input type="email" value={emailInput} onChange={(e) => setEmailInput(e.target.value)} className="w-full h-9 rounded-[8px] border border-[var(--border-control)] bg-[var(--input-bg)] px-3 text-[13px]" />
                   </div>
 
                   <button
@@ -1900,6 +1920,7 @@ export function DashboardApp({ initialData }: { initialData: DashboardData }) {
                           account_name: accountNameInput,
                           initial_capital: Number(capitalInput),
                           base_risk_pct: Number(baseRiskInput),
+                          weekly_quota: Number(weeklyQuotaInput),
                           scan_interval_hours: Number(scanHoursInput),
                           alert_email: emailInput,
                         },

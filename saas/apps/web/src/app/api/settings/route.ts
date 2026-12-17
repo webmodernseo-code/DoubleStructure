@@ -12,7 +12,7 @@ export async function PATCH(req: NextRequest) {
     const initialCapital = body.initial_capital !== undefined ? Math.max(100, Number(body.initial_capital)) : cur.initial_capital;
     const accountName = body.account_name !== undefined ? String(body.account_name).trim() || "Démo MT5" : cur.account_name;
     const baseRiskPct = body.base_risk_pct !== undefined ? Math.min(5, Math.max(0.25, Number(body.base_risk_pct))) : cur.base_risk_pct;
-    const weeklyQuota = body.weekly_quota !== undefined ? Math.min(5, Math.max(1, Math.round(Number(body.weekly_quota)))) : cur.weekly_quota;
+    const weeklyQuota = body.weekly_quota !== undefined ? Math.min(50, Math.max(1, Math.round(Number(body.weekly_quota)))) : cur.weekly_quota;
     const pausedUntilSunday = body.paused_until_sunday !== undefined ? Boolean(body.paused_until_sunday) : cur.paused_until_sunday;
     const scanIntervalHours = body.scan_interval_hours !== undefined ? Math.max(0.5, Number(body.scan_interval_hours)) : cur.scan_interval_hours;
     const alertEmail = body.alert_email !== undefined ? String(body.alert_email).trim() : cur.alert_email;

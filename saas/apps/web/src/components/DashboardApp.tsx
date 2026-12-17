@@ -15,7 +15,6 @@ import {
   ImagePlus,
   Mail,
   Maximize2,
-  Menu,
   PauseCircle,
   PlayCircle,
   Plus,
@@ -178,7 +177,6 @@ export function DashboardApp({ initialData }: { initialData: DashboardData }) {
   const [tab, setTab] = useState<TabKey>("pilote");
   const [journalSubTab, setJournalSubTab] = useState<"trades" | "stats">("trades");
   const [collapsed, setCollapsed] = useState(false);
-  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
   const [showRiskTables, setShowRiskTables] = useState(false);
   const [openDetailsOppId, setOpenDetailsOppId] = useState<number | null>(null);
@@ -229,7 +227,6 @@ export function DashboardApp({ initialData }: { initialData: DashboardData }) {
         setCollapsed((prev) => !prev);
       }
       if (e.key === "Escape") {
-        setMobileMenuOpen(false);
         setNotifOpen(false);
       }
     };
@@ -683,8 +680,8 @@ export function DashboardApp({ initialData }: { initialData: DashboardData }) {
     },
   };
 
-  const renderSidebar = (isMobileDrawer: boolean) => {
-    const isCollapsed = isMobileDrawer ? false : collapsed;
+  const renderSidebar = () => {
+    const isCollapsed = collapsed;
     return (
       <div className="flex h-full flex-col bg-[var(--sidebar)] font-sans select-none">
         <div
@@ -695,10 +692,7 @@ export function DashboardApp({ initialData }: { initialData: DashboardData }) {
           {!isCollapsed && (
             <button
               type="button"
-              onClick={() => {
-                setTab("pilote");
-                setMobileMenuOpen(false);
-              }}
+              onClick={() => setTab("pilote")}
               className="flex h-9 items-center gap-2.5 rounded-lg px-2 text-left transition-colors hover:bg-[var(--surface-hover)] cursor-pointer"
             >
               <BrandMark />
@@ -710,17 +704,15 @@ export function DashboardApp({ initialData }: { initialData: DashboardData }) {
 
           <button
             type="button"
-            onClick={() => (isMobileDrawer ? setMobileMenuOpen(false) : setCollapsed((prev) => !prev))}
-            title={isMobileDrawer ? "Fermer" : isCollapsed ? "Ouvrir (Ctrl+B)" : "Réduire (Ctrl+B)"}
+            onClick={() => setCollapsed((prev) => !prev)}
+            title={isCollapsed ? "Ouvrir (Ctrl+B)" : "Réduire (Ctrl+B)"}
             className={
               isCollapsed
                 ? "group relative inline-flex size-10 shrink-0 cursor-pointer items-center justify-center rounded-xl text-[var(--foreground)] transition-colors hover:bg-[var(--surface-hover)]"
                 : "inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-lg text-[var(--text-muted)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)]"
             }
           >
-            {isMobileDrawer ? (
-              <X className="size-[18px]" />
-            ) : isCollapsed ? (
+            {isCollapsed ? (
               <>
                 <span className="inline-flex items-center justify-center transition-opacity duration-150 group-hover:opacity-0">
                   <BrandMark />
@@ -745,10 +737,7 @@ export function DashboardApp({ initialData }: { initialData: DashboardData }) {
                 <li key={item.key}>
                   <button
                     type="button"
-                    onClick={() => {
-                      setTab(item.key);
-                      setMobileMenuOpen(false);
-                    }}
+                    onClick={() => setTab(item.key)}
                     title={item.label}
                     className={`flex w-full items-center rounded-[10px] text-[13.5px] leading-[20px] transition-colors cursor-pointer ${
                       isCollapsed ? "h-10 justify-center px-0" : "h-10 justify-between px-3"
@@ -809,22 +798,8 @@ export function DashboardApp({ initialData }: { initialData: DashboardData }) {
           collapsed ? "lg:w-[72px]" : "lg:w-64"
         }`}
       >
-        {renderSidebar(false)}
+        {renderSidebar()}
       </aside>
-
-      {mobileMenuOpen && (
-        <div className="fixed inset-0 z-40 lg:hidden flex">
-          <button
-            type="button"
-            aria-label="Fermer le menu"
-            className="fixed inset-0 bg-black/30"
-            onClick={() => setMobileMenuOpen(false)}
-          />
-          <aside className="relative w-64 max-w-[85vw] h-full border-r border-[var(--border)] bg-[var(--sidebar)] z-50">
-            {renderSidebar(true)}
-          </aside>
-        </div>
-      )}
 
       <div
         className={`flex-1 min-w-0 flex flex-col transition-[padding] duration-200 ${
@@ -832,16 +807,26 @@ export function DashboardApp({ initialData }: { initialData: DashboardData }) {
         }`}
       >
         {/* Clean Topbar */}
-        <header className="sticky top-0 z-20 flex h-14 shrink-0 items-center justify-between gap-3 border-b border-[var(--border)] bg-[var(--topbar)] px-4 sm:px-7">
-          <div className="flex items-center gap-2.5 min-w-0">
+        <header className="sticky top-0 z-20 flex h-14 shrink-0 items-center justify-between gap-2 border-b border-[var(--border)] bg-[var(--topbar)] px-4 sm:px-7">
+          <div className="flex items-center gap-2 min-w-0">
             <button
               type="button"
-              onClick={() => setMobileMenuOpen(true)}
-              className="lg:hidden inline-flex size-9 items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--surface)] text-[var(--foreground)] cursor-pointer"
-              aria-label="Ouvrir le menu"
+              onClick={() => setTab("pilote")}
+              aria-label="Retour au Pilote Double Structure"
+              className="lg:hidden inline-flex h-8 items-center gap-2 rounded-lg pr-1 text-left transition-colors hover:bg-[var(--surface-hover)] cursor-pointer shrink-0"
             >
-              <Menu className="size-4" />
+              <BrandMark />
+              <span className="hidden sm:inline text-[14px] font-semibold tracking-[-0.025em] text-[var(--foreground)]">
+                Double Structure
+              </span>
             </button>
+
+            <span className="lg:hidden inline-flex items-center gap-1 h-8 px-2.5 rounded-lg border border-[var(--border)] bg-[var(--sidebar)] text-[11.5px] text-[var(--text-secondary)] shrink-0">
+              <span className="text-[var(--text-muted)]">Palier</span>
+              <span className="font-mono font-medium text-[var(--foreground)]">{risk.currentRiskPct}%</span>
+              <span className="text-[var(--text-muted)]">·</span>
+              <span className="font-mono font-medium text-[var(--foreground)]">{formatEur(risk.currentRiskAmount)}</span>
+            </span>
 
             {/* Compact Quota Selector + Pause in Topbar */}
             <div className="hidden sm:inline-flex items-center rounded-lg border border-[var(--border)] bg-[var(--sidebar)] p-0.5 text-[12px]">
@@ -890,7 +875,18 @@ export function DashboardApp({ initialData }: { initialData: DashboardData }) {
             </button>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => sendAlertEmail("sunday_briefing")}
+              disabled={busy === "mail-briefing"}
+              title="Envoyer le briefing email"
+              aria-label="Envoyer le briefing email"
+              className="lg:hidden inline-flex size-8 items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--surface)] text-[var(--foreground)] hover:bg-[var(--surface-hover)] disabled:opacity-50 cursor-pointer"
+            >
+              <Mail className="size-4" />
+            </button>
+
             <button
               type="button"
               onClick={refresh}
@@ -1840,14 +1836,25 @@ export function DashboardApp({ initialData }: { initialData: DashboardData }) {
               </div>
 
               <div className="ac-card p-5 space-y-3">
-                <div className="flex items-center justify-between">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
                     <Clock className="size-4 text-[var(--brand-primary)]" />
                     <h2 className="text-[14.5px] font-semibold text-[var(--foreground)]">Alertes Resend</h2>
                   </div>
-                  <span className="text-[12px] text-[var(--text-muted)]">
-                    Scan : {settings.last_scan_at ? new Date(settings.last_scan_at).toLocaleString("fr-FR") : "En attente"}
-                  </span>
+                  <div className="flex items-center gap-2">
+                    <span className="text-[12px] text-[var(--text-muted)]">
+                      Scan : {settings.last_scan_at ? new Date(settings.last_scan_at).toLocaleString("fr-FR") : "En attente"}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => sendAlertEmail("sunday_briefing")}
+                      disabled={busy === "mail-briefing"}
+                      className="btn-jade inline-flex items-center gap-1.5 h-8 px-3 text-[12px] font-medium disabled:opacity-50 cursor-pointer"
+                    >
+                      <Mail className="size-3.5" />
+                      {busy === "mail-briefing" ? "Envoi..." : "Briefing email"}
+                    </button>
+                  </div>
                 </div>
 
                 {data.alertLogs.length === 0 ? (

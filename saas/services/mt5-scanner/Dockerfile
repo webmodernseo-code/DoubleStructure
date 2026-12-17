@@ -19,8 +19,8 @@ RUN dpkg --add-architecture i386 \
     && curl -fsSL https://dl.winehq.org/wine-builds/winehq.key -o /etc/apt/keyrings/winehq-archive.key \
     && curl -fsSL https://dl.winehq.org/wine-builds/ubuntu/dists/noble/winehq-noble.sources -o /etc/apt/sources.list.d/winehq-noble.sources \
     && apt-get update \
-    && apt-get install -y --install-recommends winehq-devel \
-    && rm -rf /var/lib/apt/lists/* \
+    && apt-get install -y --no-install-recommends winehq-devel libgnutls30t64 \
+    && rm -rf /opt/wine-devel/lib/wine/*/*.a /opt/wine-devel/share/man /usr/share/doc /usr/share/man /var/lib/apt/lists/* \
     && useradd --create-home --uid 10001 --shell /usr/sbin/nologin worker \
     && mkdir -p /opt/mt5-wheels /opt/worker \
     && chown -R worker:worker /home/worker /opt/mt5-wheels /opt/worker
@@ -79,8 +79,12 @@ RUN set -eux; \
       exit 1; \
     fi; \
     rm -f /tmp/mt5setup.log; \
-    xvfb-run -a wine 'C:\Python313\python.exe' -m pip install --no-index --find-links 'Z:\opt\mt5-wheels' -r 'Z:\opt\worker\requirements.txt'; \
-    rm -f /tmp/python-installer.exe /tmp/mt5setup.exe; \
+    xvfb-run -a wine 'C:\Python313\python.exe' -m pip install --no-cache-dir --no-index --find-links 'Z:\opt\mt5-wheels' -r 'Z:\opt\worker\requirements.txt'; \
+    rm -rf /tmp/python-installer.exe /tmp/mt5setup.exe /opt/mt5-wheels/* \
+      "$WINEPREFIX/drive_c/users/worker/AppData/Local/Package Cache" \
+      "$WINEPREFIX/drive_c/ProgramData/Package Cache" \
+      "$WINEPREFIX/drive_c/windows/Installer" \
+      "$WINEPREFIX/drive_c/windows/temp/"*; \
     timeout 20 wineboot --shutdown || wineserver -k || true
 
 COPY --chown=worker:worker saas/services/mt5-scanner/scanner.py ./scanner.py

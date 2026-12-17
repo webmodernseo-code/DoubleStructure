@@ -12,8 +12,13 @@ ENV DEBIAN_FRONTEND=noninteractive \
 RUN dpkg --add-architecture i386 \
     && apt-get update \
     && apt-get install -y --no-install-recommends \
-       ca-certificates curl python3 python3-pip wine wine64 wine32 xvfb xauth \
+       ca-certificates curl gnupg python3 python3-pip xvfb xauth \
        fonts-liberation cabextract \
+    && mkdir -pm755 /etc/apt/keyrings \
+    && curl -fsSL https://dl.winehq.org/wine-builds/winehq.key -o /etc/apt/keyrings/winehq-archive.key \
+    && curl -fsSL https://dl.winehq.org/wine-builds/ubuntu/dists/noble/winehq-noble.sources -o /etc/apt/sources.list.d/winehq-noble.sources \
+    && apt-get update \
+    && apt-get install -y --install-recommends winehq-stable \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --create-home --uid 10001 --shell /usr/sbin/nologin worker \
     && mkdir -p /opt/mt5-wheels /opt/worker \
@@ -35,7 +40,7 @@ RUN set -eux; \
     curl --fail --location --retry 3 \
       "https://download.mql5.com/cdn/web/metaquotes.software.corp/mt5/mt5setup.exe" \
       --output /tmp/mt5setup.exe; \
-    xvfb-run -a wineboot --init; \
+    WINEDLLOVERRIDES="mscoree,mshtml=" xvfb-run -a wineboot --init; \
     wineserver -w; \
     xvfb-run -a winecfg /v win10; \
     wineserver -w; \

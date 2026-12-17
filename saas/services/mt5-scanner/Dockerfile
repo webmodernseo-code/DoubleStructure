@@ -46,9 +46,25 @@ RUN set -eux; \
     wineserver -w; \
     echo '5da012101ba2e17113a9a1cd901e9ce1441086f2b7ecb5de06ec94163899a190  /tmp/python-installer.exe' | sha256sum --check -; \
     xvfb-run -a wine /tmp/python-installer.exe /quiet InstallAllUsers=0 PrependPath=0 Include_launcher=0 Include_test=0 TargetDir='C:\Python313'; \
-    xvfb-run -a wine /tmp/mt5setup.exe /auto /path:'C:\Program Files\MetaTrader 5'; \
+    xvfb-run -a wine /tmp/mt5setup.exe /auto /path:'C:\Program Files\MetaTrader 5' & \
+    mt5_pid=$!; \
+    mt5_exe="$WINEPREFIX/drive_c/Program Files/MetaTrader 5/terminal64.exe"; \
+    i=0; \
+    while [ "$i" -lt 48 ]; do \
+      if [ -s "$mt5_exe" ]; then \
+        sleep 15; \
+        break; \
+      fi; \
+      if ! kill -0 "$mt5_pid" 2>/dev/null; then \
+        break; \
+      fi; \
+      sleep 5; \
+      i=$((i + 1)); \
+    done; \
+    wineserver -k || true; \
+    wait "$mt5_pid" 2>/dev/null || true; \
     test -f "$WINEPREFIX/drive_c/Python313/python.exe"; \
-    test -f "$WINEPREFIX/drive_c/Program Files/MetaTrader 5/terminal64.exe"; \
+    test -s "$mt5_exe"; \
     xvfb-run -a wine 'C:\Python313\python.exe' -m pip install --no-index --find-links 'Z:\opt\mt5-wheels' -r 'Z:\opt\worker\requirements.txt'; \
     rm -f /tmp/python-installer.exe /tmp/mt5setup.exe; \
     wineboot --shutdown

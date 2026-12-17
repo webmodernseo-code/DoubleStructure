@@ -3,6 +3,7 @@ FROM ubuntu:24.04
 ENV DEBIAN_FRONTEND=noninteractive \
     HOME=/home/worker \
     WINEPREFIX=/home/worker/.wine \
+    WINEARCH=win64 \
     WINEDEBUG=-all \
     PYTHON_VERSION=3.13.17 \
     PYTHONUNBUFFERED=1 \
@@ -35,6 +36,9 @@ RUN set -eux; \
       "https://download.mql5.com/cdn/web/metaquotes.software.corp/mt5/mt5setup.exe" \
       --output /tmp/mt5setup.exe; \
     xvfb-run -a wineboot --init; \
+    wineserver -w; \
+    xvfb-run -a winecfg /v win10; \
+    wineserver -w; \
     echo '5da012101ba2e17113a9a1cd901e9ce1441086f2b7ecb5de06ec94163899a190  /tmp/python-installer.exe' | sha256sum --check -; \
     xvfb-run -a wine /tmp/python-installer.exe /quiet InstallAllUsers=0 PrependPath=0 Include_launcher=0 Include_test=0 TargetDir='C:\Python313'; \
     xvfb-run -a wine /tmp/mt5setup.exe /auto /path:'C:\Program Files\MetaTrader 5'; \

@@ -5,6 +5,7 @@ import {
   Activity,
   Bell,
   BookOpen,
+  Bot,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -24,6 +25,7 @@ import {
   Settings,
   ShieldCheck,
   SlidersHorizontal,
+  Sparkles,
   Sun,
   Target,
   Trash2,
@@ -34,6 +36,7 @@ import {
 import { TradingViewChart } from "./TradingViewChart";
 import { AnalyticsView } from "./AnalyticsView";
 import { CustomSelect } from "./CustomSelect";
+import { PacoView, type PacoDraftPayload } from "./PacoView";
 import { CHECKLIST_12_ITEMS, FOREX_28_PAIRS, S2_TYPES, TIMEFRAMES } from "@/lib/constants";
 import { estimateLotSize, type AccountSettings, type RiskSummary, type TradeRow } from "@/lib/risk";
 
@@ -131,7 +134,7 @@ function DemoAccount() {
   </div>;
 }
 
-type TabKey = "pilote" | "pipeline" | "journal" | "settings";
+type TabKey = "pilote" | "pipeline" | "journal" | "paco" | "settings";
 
 function formatEur(val: number): string {
   return new Intl.NumberFormat("fr-FR", {
@@ -182,6 +185,7 @@ export function DashboardApp({ initialData }: { initialData: DashboardData }) {
   const [theme, setTheme] = useState<"dark" | "light">("dark");
   const [parisClock, setParisClock] = useState<string>("");
   const [notifOpen, setNotifOpen] = useState(false);
+  const [pacoDraft, setPacoDraft] = useState<PacoDraftPayload | null>(null);
   const [showRiskTables, setShowRiskTables] = useState(false);
   const [openDetailsOppId, setOpenDetailsOppId] = useState<number | null>(null);
   const [openChartOppId, setOpenChartOppId] = useState<number | null>(
@@ -271,6 +275,11 @@ export function DashboardApp({ initialData }: { initialData: DashboardData }) {
   const notify = (type: "ok" | "err", text: string) => {
     setToast({ type, text });
     setTimeout(() => setToast(null), 4000);
+  };
+
+  const askPaco = (payload: PacoDraftPayload) => {
+    setPacoDraft(payload);
+    setTab("paco");
   };
 
   const loadMt5Accounts = async () => {
@@ -692,6 +701,7 @@ export function DashboardApp({ initialData }: { initialData: DashboardData }) {
     { key: "pilote", label: "Dashboard", icon: Activity },
     { key: "pipeline", label: "Pipeline", icon: Target, badge: String(activeOppCount), badgeTone: "green" },
     { key: "journal", label: "Journal", icon: BookOpen, badge: String(data.trades.length), badgeTone: "neutral" },
+    { key: "paco", label: "Paco", icon: Bot, badge: "LIVE", badgeTone: "green" },
     { key: "settings", label: "Paramètres", icon: Settings },
   ];
 
@@ -707,6 +717,10 @@ export function DashboardApp({ initialData }: { initialData: DashboardData }) {
     journal: {
       title: "Journal & Statistiques",
       subtitle: "Suivi des positions, checklist 12 points et récolte de données automatique",
+    },
+    paco: {
+      title: "Paco",
+      subtitle: "Copilote IA Double Structure · Analyse de graphiques et mémoire stratégique évolutive",
     },
     settings: {
       title: "Paramètres",
@@ -812,11 +826,51 @@ export function DashboardApp({ initialData }: { initialData: DashboardData }) {
           <div className="space-y-1">
             {!isCollapsed && (
               <p className="px-3 pb-1 text-[10px] font-medium uppercase tracking-[0.12em] text-[var(--text-muted)]">
+                Intelligence
+              </p>
+            )}
+            <ul className="space-y-1">
+              {navItems.filter((i) => i.key === "paco").map((item) => {
+                const Icon = item.icon;
+                const isActive = tab === item.key;
+                return (
+                  <li key={item.key}>
+                    <button
+                      type="button"
+                      onClick={() => setTab(item.key)}
+                      title={item.label}
+                      className={`flex w-full items-center rounded-[9px] text-[13px] leading-[20px] transition-colors cursor-pointer border ${
+                        isCollapsed ? "h-10 justify-center px-0" : "h-9 justify-between px-3"
+                      } ${
+                        isActive
+                          ? "bg-[var(--surface-selected)] border-[var(--border-control)] font-medium text-[var(--foreground)]"
+                          : "border-transparent font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)]"
+                      }`}
+                    >
+                      <span className="flex min-w-0 items-center gap-2.5">
+                        <Icon className={`size-[17px] shrink-0 ${isActive ? "text-[var(--foreground)]" : "text-[var(--text-muted)]"}`} strokeWidth={isActive ? 2 : 1.7} />
+                        {!isCollapsed && <span className="truncate">{item.label}</span>}
+                      </span>
+                      {!isCollapsed && item.badge && (
+                        <span className="ml-2 inline-flex h-[18px] items-center rounded-[4px] px-1.5 text-[10px] font-mono pill-active">
+                          {item.badge}
+                        </span>
+                      )}
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+
+          <div className="space-y-1">
+            {!isCollapsed && (
+              <p className="px-3 pb-1 text-[10px] font-medium uppercase tracking-[0.12em] text-[var(--text-muted)]">
                 Compte
               </p>
             )}
             <ul className="space-y-1">
-              {navItems.slice(3).map((item) => {
+              {navItems.filter((i) => i.key === "settings").map((item) => {
                 const Icon = item.icon;
                 const isActive = tab === item.key;
                 return (
@@ -1403,6 +1457,20 @@ export function DashboardApp({ initialData }: { initialData: DashboardData }) {
                           </button>
                           <button
                             type="button"
+                            onClick={() =>
+                              askPaco({
+                                contextLabel: `${opp.pair} ${opp.timeframe} · ${opp.direction}`,
+                                imageDataUrl: opp.analysis_img,
+                                message: `Peux-tu analyser ce setup ${opp.pair} (${opp.timeframe}) en ${opp.direction} selon Double Structure ? Entrée ${opp.entry_price ?? "?"}, SL ${opp.stop_loss ?? "?"}, TP ${opp.take_profit ?? "?"}, R:R ${Number(opp.estimated_rr).toFixed(2)}, Fondation: ${opp.foundation}.`,
+                              })
+                            }
+                            className="btn-surface inline-flex items-center gap-1.5 h-8 px-3 text-[12.5px] font-medium cursor-pointer"
+                          >
+                            <Sparkles className="size-3.5 text-[var(--brand-primary)]" />
+                            Demander à Paco
+                          </button>
+                          <button
+                            type="button"
                             onClick={() => sendAlertEmail("opportunity", opp.id)}
                             disabled={busy === `mail-${opp.id}`}
                             className="btn-surface inline-flex items-center gap-1.5 h-8 px-3 text-[12.5px] font-medium cursor-pointer"
@@ -1865,7 +1933,16 @@ export function DashboardApp({ initialData }: { initialData: DashboardData }) {
             <AnalyticsView trades={data.trades} risk={risk} />
           )}
 
-          {/* ==================== 4. PARAMÈTRES ==================== */}
+          {/* ==================== 4. PACO (IA INTERNE) ==================== */}
+          {tab === "paco" && (
+            <PacoView
+              draft={pacoDraft}
+              onDraftConsumed={() => setPacoDraft(null)}
+              onNotify={notify}
+            />
+          )}
+
+          {/* ==================== 5. PARAMÈTRES ==================== */}
           {tab === "settings" && (
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
               <div className="ac-card p-5 space-y-4">

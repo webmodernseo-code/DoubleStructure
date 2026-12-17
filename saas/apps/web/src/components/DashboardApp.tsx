@@ -15,6 +15,7 @@ import {
   ImagePlus,
   Mail,
   Maximize2,
+  Moon,
   PauseCircle,
   PlayCircle,
   Plus,
@@ -23,6 +24,7 @@ import {
   Settings,
   ShieldCheck,
   SlidersHorizontal,
+  Sun,
   Target,
   Trash2,
   TrendingDown,
@@ -159,14 +161,14 @@ function SidebarToggleSvg({ className = "size-[18px]" }: { className?: string })
 
 function BrandMark() {
   return (
-    <span className="relative inline-flex size-7 shrink-0 items-center justify-center rounded-[8px] bg-[#121212] text-white shadow-2xs ring-1 ring-white/10">
+    <span className="relative inline-flex size-7 shrink-0 items-center justify-center rounded-[8px] border border-[var(--border-control)] bg-[var(--surface-inset)] text-[var(--foreground)]">
       <svg aria-hidden="true" viewBox="0 0 24 24" className="size-4" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
         <path d="M4 17l5-5 4 4 7-9" />
         <path d="M15 7h5v5" />
       </svg>
       <span
         aria-hidden="true"
-        className="absolute -top-0.5 -right-0.5 size-1.5 rounded-full border border-white bg-[#007F5F]"
+        className="absolute -top-0.5 -right-0.5 size-1.5 rounded-full bg-[var(--brand-primary)]"
       />
     </span>
   );
@@ -177,6 +179,8 @@ export function DashboardApp({ initialData }: { initialData: DashboardData }) {
   const [tab, setTab] = useState<TabKey>("pilote");
   const [journalSubTab, setJournalSubTab] = useState<"trades" | "stats">("trades");
   const [collapsed, setCollapsed] = useState(false);
+  const [theme, setTheme] = useState<"dark" | "light">("dark");
+  const [parisClock, setParisClock] = useState<string>("");
   const [notifOpen, setNotifOpen] = useState(false);
   const [showRiskTables, setShowRiskTables] = useState(false);
   const [openDetailsOppId, setOpenDetailsOppId] = useState<number | null>(null);
@@ -219,6 +223,35 @@ export function DashboardApp({ initialData }: { initialData: DashboardData }) {
   const [newTradeS2, setNewTradeS2] = useState<string>("Consolidation");
   const [newTradeFound, setNewTradeFound] = useState<string>("Structure détachée");
   const [newTradeEntryType, setNewTradeEntryType] = useState<"Cassure directe" | "Pullback">("Cassure directe");
+
+  useEffect(() => {
+    const attr = document.documentElement.getAttribute("data-theme");
+    if (attr === "light" || attr === "dark") setTheme(attr);
+
+    const updateClock = () => {
+      setParisClock(
+        new Intl.DateTimeFormat("fr-FR", {
+          timeZone: "Europe/Paris",
+          hour: "2-digit",
+          minute: "2-digit",
+          second: "2-digit",
+        }).format(new Date())
+      );
+    };
+    updateClock();
+    const timer = setInterval(updateClock, 1000);
+    return () => clearInterval(timer);
+  }, []);
+
+  const applyTheme = (next: "dark" | "light") => {
+    setTheme(next);
+    document.documentElement.setAttribute("data-theme", next);
+    try {
+      localStorage.setItem("ds-theme", next);
+    } catch {
+      // Ignore storage errors in private browsing
+    }
+  };
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -727,46 +760,88 @@ export function DashboardApp({ initialData }: { initialData: DashboardData }) {
           </button>
         </div>
 
-        {/* Clean Minimal Navigation (4 items) */}
-        <nav aria-label="Navigation principale" className="flex-1 overflow-y-auto px-3 pt-4 pb-4">
-          <ul className="space-y-1">
-            {navItems.map((item) => {
-              const Icon = item.icon;
-              const isActive = tab === item.key;
-              return (
-                <li key={item.key}>
-                  <button
-                    type="button"
-                    onClick={() => setTab(item.key)}
-                    title={item.label}
-                    className={`flex w-full items-center rounded-[10px] text-[13.5px] leading-[20px] transition-colors cursor-pointer ${
-                      isCollapsed ? "h-10 justify-center px-0" : "h-10 justify-between px-3"
-                    } ${
-                      isActive
-                        ? "bg-[var(--surface-selected)] font-medium text-[var(--foreground)]"
-                        : "font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)]"
-                    }`}
-                  >
-                    <span className="flex min-w-0 items-center gap-3">
-                      <Icon className={`size-5 shrink-0 ${isActive ? "text-[var(--foreground)]" : "text-[var(--text-secondary)]"}`} strokeWidth={isActive ? 2 : 1.7} />
-                      {!isCollapsed && <span className="truncate">{item.label}</span>}
-                    </span>
-                    {!isCollapsed && item.badge !== undefined && (
-                      <span
-                        className={`ml-2 inline-flex h-[22px] items-center rounded-md px-2 text-[12px] font-medium font-mono tabular-nums ${
-                          item.badgeTone === "green"
-                            ? "bg-[var(--brand-soft)] text-[var(--brand-text)]"
-                            : "bg-[var(--surface-inset)] text-[var(--text-secondary)]"
-                        }`}
-                      >
-                        {item.badge}
+        {/* Clean Minimal Navigation (FXED Terminal Sections) */}
+        <nav aria-label="Navigation principale" className="flex-1 overflow-y-auto px-3 pt-4 pb-4 space-y-4">
+          <div className="space-y-1">
+            {!isCollapsed && (
+              <p className="px-3 pb-1 text-[10px] font-medium uppercase tracking-[0.12em] text-[var(--text-muted)]">
+                Trading
+              </p>
+            )}
+            <ul className="space-y-1">
+              {navItems.slice(0, 3).map((item) => {
+                const Icon = item.icon;
+                const isActive = tab === item.key;
+                return (
+                  <li key={item.key}>
+                    <button
+                      type="button"
+                      onClick={() => setTab(item.key)}
+                      title={item.label}
+                      className={`flex w-full items-center rounded-[9px] text-[13px] leading-[20px] transition-colors cursor-pointer border ${
+                        isCollapsed ? "h-10 justify-center px-0" : "h-9 justify-between px-3"
+                      } ${
+                        isActive
+                          ? "bg-[var(--surface-selected)] border-[var(--border-control)] font-medium text-[var(--foreground)]"
+                          : "border-transparent font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)]"
+                      }`}
+                    >
+                      <span className="flex min-w-0 items-center gap-2.5">
+                        <Icon className={`size-[17px] shrink-0 ${isActive ? "text-[var(--foreground)]" : "text-[var(--text-muted)]"}`} strokeWidth={isActive ? 2 : 1.7} />
+                        {!isCollapsed && <span className="truncate">{item.label}</span>}
                       </span>
-                    )}
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
+                      {!isCollapsed && item.badge !== undefined && (
+                        <span
+                          className={`ml-2 inline-flex h-[20px] items-center rounded-[5px] px-1.5 text-[11px] font-medium font-mono tabular-nums ${
+                            item.badgeTone === "green" && Number(item.badge) > 0
+                              ? "pill-active"
+                              : "bg-[var(--surface-inset)] text-[var(--text-secondary)]"
+                          }`}
+                        >
+                          {item.badge}
+                        </span>
+                      )}
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+
+          <div className="space-y-1">
+            {!isCollapsed && (
+              <p className="px-3 pb-1 text-[10px] font-medium uppercase tracking-[0.12em] text-[var(--text-muted)]">
+                Compte
+              </p>
+            )}
+            <ul className="space-y-1">
+              {navItems.slice(3).map((item) => {
+                const Icon = item.icon;
+                const isActive = tab === item.key;
+                return (
+                  <li key={item.key}>
+                    <button
+                      type="button"
+                      onClick={() => setTab(item.key)}
+                      title={item.label}
+                      className={`flex w-full items-center rounded-[9px] text-[13px] leading-[20px] transition-colors cursor-pointer border ${
+                        isCollapsed ? "h-10 justify-center px-0" : "h-9 justify-between px-3"
+                      } ${
+                        isActive
+                          ? "bg-[var(--surface-selected)] border-[var(--border-control)] font-medium text-[var(--foreground)]"
+                          : "border-transparent font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)]"
+                      }`}
+                    >
+                      <span className="flex min-w-0 items-center gap-2.5">
+                        <Icon className={`size-[17px] shrink-0 ${isActive ? "text-[var(--foreground)]" : "text-[var(--text-muted)]"}`} strokeWidth={isActive ? 2 : 1.7} />
+                        {!isCollapsed && <span className="truncate">{item.label}</span>}
+                      </span>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
         </nav>
 
         {/* Minimal Footer */}
@@ -836,11 +911,11 @@ export function DashboardApp({ initialData }: { initialData: DashboardData }) {
                   key={q}
                   type="button"
                   onClick={() => updateSettings({ weekly_quota: q }, `Objectif semaine : max ${q}.`)}
-                  className={`px-2 py-1 rounded-md font-medium font-mono transition cursor-pointer ${
-                    settings.weekly_quota === q
-                      ? "bg-[var(--surface)] text-[var(--brand-text)] shadow-2xs border border-[var(--border)]"
-                      : "text-[var(--text-secondary)] hover:text-[var(--foreground)]"
-                  }`}
+                    className={`px-2 py-1 rounded-md font-medium font-mono transition cursor-pointer ${
+                      settings.weekly_quota === q
+                        ? "pill-active"
+                        : "text-[var(--text-secondary)] hover:text-[var(--foreground)]"
+                    }`}
                 >
                   {q}
                 </button>
@@ -941,15 +1016,56 @@ export function DashboardApp({ initialData }: { initialData: DashboardData }) {
             <button
               type="button"
               onClick={() => setTab("settings")}
-              title="Paramètres"
-              className="inline-flex size-8 items-center justify-center rounded-full border border-[var(--border)] bg-[#005F47] text-[11px] font-semibold text-white cursor-pointer"
+              title="Comptes MT5"
+              className="hidden md:inline-flex items-center gap-2 h-8 px-3 rounded-full border border-[var(--border)] bg-[var(--surface-inset)] text-[12px] font-mono text-[var(--foreground)] hover:border-[var(--border-control)] transition cursor-pointer"
             >
-              JP
+              <span
+                className={`size-1.5 rounded-full ${
+                  mt5Accounts.some((a) => a.connection_status === "connected")
+                    ? "bg-[var(--brand-primary)]"
+                    : "bg-[var(--text-muted)]"
+                }`}
+              />
+              <span className="max-w-[140px] truncate">
+                {(() => {
+                  const scanAcc = mt5Accounts.find((a) => a.scan_enabled) ?? mt5Accounts[0];
+                  return scanAcc ? `${scanAcc.label} · ${scanAcc.login}` : "MT5 à connecter";
+                })()}
+              </span>
             </button>
+
+            <div
+              role="group"
+              aria-label="Thème d'affichage"
+              className="inline-flex items-center rounded-full border border-[var(--border)] bg-[var(--surface-inset)] p-0.5"
+            >
+              <button
+                type="button"
+                onClick={() => applyTheme("light")}
+                aria-label="Mode clair"
+                title="Mode clair"
+                className={`inline-flex size-7 items-center justify-center rounded-full transition cursor-pointer ${
+                  theme === "light" ? "pill-active" : "text-[var(--text-muted)] hover:text-[var(--foreground)]"
+                }`}
+              >
+                <Sun className="size-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => applyTheme("dark")}
+                aria-label="Mode sombre"
+                title="Mode sombre"
+                className={`inline-flex size-7 items-center justify-center rounded-full transition cursor-pointer ${
+                  theme === "dark" ? "pill-active" : "text-[var(--text-muted)] hover:text-[var(--foreground)]"
+                }`}
+              >
+                <Moon className="size-3.5" />
+              </button>
+            </div>
           </div>
         </header>
 
-        <main className="flex-1 w-full max-w-[1200px] mx-auto px-4 sm:px-7 py-6 pb-24 lg:pb-6 space-y-6">
+        <main className="flex-1 w-full max-w-[1260px] mx-auto px-4 sm:px-7 py-6 pb-24 lg:pb-14 space-y-6">
           <header className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-3">
             <div>
               <h1 className="text-[var(--foreground)]">{tabMeta[tab].title}</h1>
@@ -961,8 +1077,8 @@ export function DashboardApp({ initialData }: { initialData: DashboardData }) {
                   <button
                     type="button"
                     onClick={() => setJournalSubTab("trades")}
-                    className={`px-3 py-1.5 rounded-[8px] font-medium transition cursor-pointer ${
-                      journalSubTab === "trades" ? "bg-[var(--surface-selected)] text-[var(--foreground)]" : "text-[var(--text-secondary)]"
+                    className={`px-3 py-1.5 rounded-[7px] font-medium transition cursor-pointer ${
+                      journalSubTab === "trades" ? "pill-active" : "text-[var(--text-secondary)] hover:text-[var(--foreground)]"
                     }`}
                   >
                     Trades ({data.trades.length})
@@ -970,8 +1086,8 @@ export function DashboardApp({ initialData }: { initialData: DashboardData }) {
                   <button
                     type="button"
                     onClick={() => setJournalSubTab("stats")}
-                    className={`px-3 py-1.5 rounded-[8px] font-medium transition cursor-pointer ${
-                      journalSubTab === "stats" ? "bg-[var(--surface-selected)] text-[var(--foreground)]" : "text-[var(--text-secondary)]"
+                    className={`px-3 py-1.5 rounded-[7px] font-medium transition cursor-pointer ${
+                      journalSubTab === "stats" ? "pill-active" : "text-[var(--text-secondary)] hover:text-[var(--foreground)]"
                     }`}
                   >
                     Statistiques
@@ -1302,7 +1418,7 @@ export function DashboardApp({ initialData }: { initialData: DashboardData }) {
                           {openChartOppId === opp.id ? "Masquer le graphique TradingView" : "Afficher le graphique TradingView réel"}
                         </button>
                         {openChartOppId === opp.id && (
-                          <TradingViewChart pair={opp.pair} timeframe={opp.timeframe} height={340} />
+                          <TradingViewChart pair={opp.pair} timeframe={opp.timeframe} height={340} theme={theme} />
                         )}
                       </div>
 
@@ -1324,7 +1440,7 @@ export function DashboardApp({ initialData }: { initialData: DashboardData }) {
                               }
                             }}
                             placeholder="Ex. Mercredi 14h30 Ventes au détail USD, Jeudi 14h15 BCE..."
-                            className="w-full h-8 rounded-[8px] border border-[var(--warning-border)] bg-white px-2.5 text-[12px] text-[var(--foreground)] focus:outline-none"
+                            className="w-full h-8 rounded-[8px] border border-[var(--warning-border)] bg-[var(--input-bg)] px-2.5 text-[12px] text-[var(--foreground)] focus:outline-none"
                           />
                         </div>
                         <div className="rounded-[10px] border border-[var(--border)] bg-[var(--sidebar)] p-3 space-y-1">
@@ -1352,7 +1468,7 @@ export function DashboardApp({ initialData }: { initialData: DashboardData }) {
                               }
                             }}
                             placeholder="Note personnelle sur ce setup..."
-                            className="w-full h-8 rounded-[8px] border border-[var(--border)] bg-white px-2.5 text-[12px] text-[var(--foreground)] focus:outline-none"
+                            className="w-full h-8 rounded-[8px] border border-[var(--border)] bg-[var(--input-bg)] px-2.5 text-[12px] text-[var(--foreground)] focus:outline-none"
                           />
                         </div>
                       </div>
@@ -1681,7 +1797,7 @@ export function DashboardApp({ initialData }: { initialData: DashboardData }) {
                                   <button
                                     type="button"
                                     onClick={() => setLightboxImg({ title: `${trade.pair} · ${sec.label}`, src: sec.imgVal! })}
-                                    className="block w-full overflow-hidden rounded-[8px] border border-[var(--border)] bg-white cursor-zoom-in"
+                                    className="block w-full overflow-hidden rounded-[8px] border border-[var(--border)] bg-[var(--surface)] cursor-zoom-in"
                                   >
                                     {/* eslint-disable-next-line @next/next/no-img-element */}
                                     <img src={sec.imgVal} alt={sec.label} className="w-full h-32 object-cover" />
@@ -1878,6 +1994,50 @@ export function DashboardApp({ initialData }: { initialData: DashboardData }) {
             </div>
           )}
         </main>
+
+        {/* FXED-style Desktop Terminal Status Bar */}
+        <footer
+          aria-label="Barre de statut terminal"
+          className={`hidden lg:flex fixed bottom-0 right-0 z-20 h-8 items-center justify-between gap-4 border-t border-[var(--border)] bg-[var(--topbar)] px-5 text-[11px] font-mono text-[var(--text-muted)] transition-[left] duration-200 ${
+            collapsed ? "left-[72px]" : "left-64"
+          }`}
+        >
+          <div className="flex items-center gap-3 min-w-0">
+            <span className="inline-flex items-center gap-1.5 text-[var(--foreground)]">
+              <span
+                className={`size-1.5 rounded-full ${
+                  mt5Accounts.some((a) => a.connection_status === "connected")
+                    ? "bg-[var(--brand-primary)]"
+                    : "bg-[var(--warning)]"
+                }`}
+              />
+              <span>
+                {mt5Accounts.some((a) => a.connection_status === "connected") ? "MT5 Connecté" : "MT5 En attente"}
+              </span>
+            </span>
+            <span className="text-[var(--border-control)]">|</span>
+            <span className="tabular-nums">{parisClock ? `${parisClock} Paris` : "Europe/Paris"}</span>
+            <span className="text-[var(--border-control)]">|</span>
+            <span className="truncate">
+              Palier <strong className="text-[var(--foreground)]">{risk.currentRiskPct}%</strong> ({formatEur(risk.currentRiskAmount)})
+            </span>
+          </div>
+          <div className="flex items-center gap-4 overflow-hidden">
+            {data.opportunities.slice(0, 4).map((o) => (
+              <button
+                key={o.id}
+                type="button"
+                onClick={() => setTab("pipeline")}
+                className="inline-flex items-center gap-1.5 hover:text-[var(--foreground)] transition cursor-pointer shrink-0"
+              >
+                <span className="text-[var(--foreground)] font-medium">{o.pair}</span>
+                <span className={o.direction === "Achat" ? "text-[var(--success)]" : "text-[var(--danger)]"}>
+                  {Number(o.estimated_rr).toFixed(1)}R
+                </span>
+              </button>
+            ))}
+          </div>
+        </footer>
       </div>
 
       <nav
@@ -2019,7 +2179,7 @@ export function DashboardApp({ initialData }: { initialData: DashboardData }) {
             {/* Studio Body: Large Real TradingView Chart + Right Validation Column */}
             <div className="flex-1 overflow-y-auto grid grid-cols-1 lg:grid-cols-12 gap-4 p-4 bg-[var(--background)]">
               <div className="lg:col-span-8 space-y-3">
-                <TradingViewChart pair={studioOpp.pair} timeframe={studioOpp.timeframe} height={520} />
+                <TradingViewChart pair={studioOpp.pair} timeframe={studioOpp.timeframe} height={520} theme={theme} />
                 <div className="ac-card p-3.5 text-[12.5px] text-[var(--foreground)]">
                   <strong>Condition :</strong> {studioOpp.trigger_condition}
                 </div>

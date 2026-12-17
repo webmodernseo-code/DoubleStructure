@@ -7,6 +7,7 @@ interface TradingViewChartProps {
   pair: string;
   timeframe: string;
   height?: number;
+  theme?: "dark" | "light";
 }
 
 function mapInterval(tf: string): string {
@@ -30,7 +31,7 @@ function mapInterval(tf: string): string {
   }
 }
 
-export function TradingViewChart({ pair, timeframe, height = 340 }: TradingViewChartProps) {
+export function TradingViewChart({ pair, timeframe, height = 340, theme = "dark" }: TradingViewChartProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const symbol = `OANDA:${pair.replace("/", "").toUpperCase()}`;
   const interval = mapInterval(timeframe);
@@ -56,7 +57,9 @@ export function TradingViewChart({ pair, timeframe, height = 340 }: TradingViewC
       symbol,
       interval,
       timezone: "Europe/Paris",
-      theme: "light",
+      theme,
+      backgroundColor: theme === "dark" ? "#0E0F11" : "#FFFFFF",
+      gridColor: theme === "dark" ? "rgba(255, 255, 255, 0.03)" : "rgba(0, 0, 0, 0.05)",
       style: "1",
       locale: "fr",
       allow_symbol_change: false,
@@ -79,13 +82,13 @@ export function TradingViewChart({ pair, timeframe, height = 340 }: TradingViewC
     return () => {
       el.innerHTML = "";
     };
-  }, [symbol, interval, height]);
+  }, [symbol, interval, height, theme]);
 
   return (
     <div className="rounded-[12px] border border-[var(--border)] bg-[var(--surface)] overflow-hidden">
       <div className="flex items-center justify-between px-3.5 py-2 border-b border-[var(--border-subtle)] bg-[var(--sidebar)] text-[12px]">
         <span className="font-medium text-[var(--foreground)]">
-          TradingView Live · <span className="font-mono">{symbol}</span> ({timeframe}) · EMA 100 · Annonces éco
+          TradingView Live · <span className="font-mono text-[var(--text-secondary)]">{symbol}</span> ({timeframe}) · EMA 100
         </span>
         <a
           href={`https://www.tradingview.com/chart/?symbol=${encodeURIComponent(symbol)}&interval=${interval}`}

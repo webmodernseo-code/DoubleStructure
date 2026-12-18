@@ -4,15 +4,29 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   BookMarked,
   Check,
+  Copy,
+  Download,
   ImagePlus,
-  MessageSquare,
+  Mic,
+  Pencil,
   Plus,
+  Reply,
+  Search,
   Send,
+  Square,
   Trash2,
   X,
 } from "lucide-react";
-import type { PacoKnowledgeRow, PacoMessageRow, PacoThreadRow } from "@/lib/paco";
-import { PacoNavIcon } from "./PremiumIcons";
+import {
+  extractPacoAnnotations,
+  parseMessageImages,
+  serializeMessageImages,
+  type PacoKnowledgeRow,
+  type PacoMessageRow,
+  type PacoThreadRow,
+} from "@/lib/paco";
+import { AnnotatedChartCard } from "./AnnotatedChartCard";
+import { PacoBadgeIcon } from "./PremiumIcons";
 
 function renderInlineFormatting(text: string): ReactNode[] {
   const parts: ReactNode[] = [];
@@ -119,6 +133,7 @@ interface PacoViewProps {
   draft?: PacoDraftPayload | null;
   onDraftConsumed?: () => void;
   onNotify?: (type: "ok" | "err", text: string) => void;
+  onOpportunitySaved?: () => void;
 }
 
 const KNOWLEDGE_CATEGORIES = [
@@ -167,7 +182,7 @@ function compressImageFile(file: File): Promise<string> {
   });
 }
 
-export function PacoView({ draft, onDraftConsumed, onNotify }: PacoViewProps) {
+export function PacoView({ draft, onDraftConsumed, onNotify, onOpportunitySaved }: PacoViewProps) {
   const [subTab, setSubTab] = useState<"chat" | "memory">("chat");
   const [threads, setThreads] = useState<PacoThreadRow[]>([]);
   const [activeThreadId, setActiveThreadId] = useState<number | null>(null);
@@ -177,10 +192,19 @@ export function PacoView({ draft, onDraftConsumed, onNotify }: PacoViewProps) {
   const [modelName, setModelName] = useState<string>("gpt-4o");
 
   const [input, setInput] = useState("");
-  const [attachedImage, setAttachedImage] = useState<string | null>(null);
+  const [attachedImages, setAttachedImages] = useState<string[]>([]);
   const [contextLabel, setContextLabel] = useState<string | null>(null);
+  const [replyTo, setReplyTo] = useState<{ id: number; role: "user" | "assistant"; preview: string } | null>(null);
   const [sending, setSending] = useState(false);
   const [streamingText, setStreamingText] = useState("");
+  const [streamStatus, setStreamStatus] = useState<string | null>(null);
+  const [editingMsgId, setEditingMsgId] = useState<number | null>(null);
+  const [editingText, setEditingText] = useState("");
+  const [recording, setRecording] = useState(false);
+  const [recordSeconds, setRecordSeconds] = useState(0);
+  const [transcribing, setTranscribing] = useState(false);
+  const [threadSearch, setThreadSearch] = useState("");
+  const [copiedMsgId, setCopiedMsgId] = useState<number | null>(null);
   const [loadingThreads, setLoadingThreads] = useState(true);
   const [previewImg, setPreviewImg] = useState<string | null>(null);
 
@@ -190,11 +214,20 @@ export function PacoView({ draft, onDraftConsumed, onNotify }: PacoViewProps) {
   const [savingKnowledge, setSavingKnowledge] = useState(false);
 
   const bottomRef = useRef<HTMLDivElement | null>(null);
+  const messagesContainerRef = useRef<HTMLDivElement | null>(null);
+  const userScrolledUpRef = useRef<boolean>(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const streamBufferRef = useRef<string>("");
   const displayedLenRef = useRef<number>(0);
   const streamDoneRef = useRef<boolean>(false);
   const finalPayloadRef = useRef<{ thread: PacoThreadRow; assistantMessage: PacoMessageRow } | null>(null);
+  const abortControllerRef = useRef<AbortController | null>(null);
+  const typerIntervalRef = useRef<number | null>(null);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const audioChunksRef = useRef<Blob[]>([]);
+  const recordTimerRef = useRef<number | null>(null);
+  const recordCancelledRef = useRef<boolean>(false);
 
   const loadThreads = async (selectId?: number | null) => {
     try {
@@ -244,13 +277,19 @@ export function PacoView({ draft, onDraftConsumed, onNotify }: PacoViewProps) {
     setActiveThreadId(null);
     setMessages([]);
     setInput(draft.message || "");
-    setAttachedImage(draft.imageDataUrl ?? null);
+    setAttachedImages(draft.imageDataUrl ? [draft.imageDataUrl] : []);
     setContextLabel(draft.contextLabel ?? null);
     onDraftConsumed?.();
   }, [draft, onDraftConsumed]);
 
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: "smooth" });
+    if (userScrolledUpRef.current) return;
+    const el = messagesContainerRef.current;
+    if (el) {
+      el.scrollTop = el.scrollHeight;
+    } else {
+      bottomRef.current?.scrollIntoView({ behavior: "auto" });
+    }
   }, [messages, sending, streamingText]);
 
   const selectThread = async (id: number) => {
@@ -268,7 +307,7 @@ export function PacoView({ draft, onDraftConsumed, onNotify }: PacoViewProps) {
     setActiveThreadId(null);
     setMessages([]);
     setContextLabel(null);
-    setAttachedImage(null);
+    setAttachedImages([]);
     setSubTab("chat");
   };
 
@@ -290,44 +329,182 @@ export function PacoView({ draft, onDraftConsumed, onNotify }: PacoViewProps) {
     }
   };
 
-  const handleImageFile = async (file: File) => {
-    try {
-      const dataUrl = await compressImageFile(file);
-      setAttachedImage(dataUrl);
-    } catch (e) {
-      onNotify?.("err", e instanceof Error ? e.message : "Image invalide");
+  const handleImageFiles = async (files: FileList | File[]) => {
+    const fileList = Array.from(files).filter((f) => f.type.startsWith("image/"));
+    if (fileList.length === 0) return;
+
+    const remainingSlots = 5 - attachedImages.length;
+    if (remainingSlots <= 0) {
+      onNotify?.("err", "Maximum 5 images par message.");
+      return;
+    }
+
+    const toProcess = fileList.slice(0, remainingSlots);
+    if (fileList.length > remainingSlots) {
+      onNotify?.("err", `Limite de 5 images atteinte (${remainingSlots} ajoutée(s)).`);
+    }
+
+    const compressed: string[] = [];
+    for (const file of toProcess) {
+      try {
+        const dataUrl = await compressImageFile(file);
+        compressed.push(dataUrl);
+      } catch (e) {
+        onNotify?.("err", e instanceof Error ? e.message : "Image invalide");
+      }
+    }
+    if (compressed.length > 0) {
+      setAttachedImages((prev) => [...prev, ...compressed].slice(0, 5));
     }
   };
 
-  const sendMessage = async (overrideText?: string) => {
+  const stopGeneration = () => {
+    abortControllerRef.current?.abort();
+    abortControllerRef.current = null;
+    if (typerIntervalRef.current !== null) {
+      window.clearInterval(typerIntervalRef.current);
+      typerIntervalRef.current = null;
+    }
+    const partial = streamingText.trim() || streamBufferRef.current.slice(0, displayedLenRef.current).trim();
+    if (partial) {
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: -Date.now(),
+          thread_id: activeThreadId ?? 0,
+          role: "assistant",
+          content: `${partial}\n\n*(Réponse interrompue)*`,
+          image_data_url: null,
+          context_label: null,
+          created_at: new Date().toISOString(),
+        },
+      ]);
+    }
+    setStreamingText("");
+    setStreamStatus(null);
+    setSending(false);
+  };
+
+  const startVoiceRecording = async () => {
+    if (recording || transcribing) return;
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const mimeType = MediaRecorder.isTypeSupported("audio/webm;codecs=opus")
+        ? "audio/webm;codecs=opus"
+        : MediaRecorder.isTypeSupported("audio/webm")
+        ? "audio/webm"
+        : "";
+      const recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
+      audioChunksRef.current = [];
+      recordCancelledRef.current = false;
+      mediaRecorderRef.current = recorder;
+
+      recorder.ondataavailable = (e) => {
+        if (e.data && e.data.size > 0) audioChunksRef.current.push(e.data);
+      };
+
+      recorder.onstop = async () => {
+        stream.getTracks().forEach((t) => t.stop());
+        if (recordTimerRef.current !== null) {
+          window.clearInterval(recordTimerRef.current);
+          recordTimerRef.current = null;
+        }
+        setRecording(false);
+        setRecordSeconds(0);
+
+        if (recordCancelledRef.current || audioChunksRef.current.length === 0) return;
+
+        const blob = new Blob(audioChunksRef.current, { type: recorder.mimeType || "audio/webm" });
+        setTranscribing(true);
+        try {
+          const fd = new FormData();
+          fd.append("audio", blob, "voice.webm");
+          const res = await fetch("/api/paco/transcribe", { method: "POST", body: fd });
+          const json = await res.json();
+          if (!res.ok) throw new Error(json.error || "Transcription impossible");
+          if (json.text) {
+            setInput((prev) => (prev.trim() ? `${prev.trim()} ${json.text}` : json.text));
+          }
+        } catch (e) {
+          onNotify?.("err", e instanceof Error ? e.message : "Erreur de transcription vocale");
+        } finally {
+          setTranscribing(false);
+        }
+      };
+
+      recorder.start();
+      setRecording(true);
+      setRecordSeconds(0);
+      recordTimerRef.current = window.setInterval(() => {
+        setRecordSeconds((s) => s + 1);
+      }, 1000);
+    } catch {
+      onNotify?.("err", "Accès au micro refusé ou indisponible dans le navigateur.");
+    }
+  };
+
+  const stopVoiceRecording = (cancel = false) => {
+    recordCancelledRef.current = cancel;
+    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== "inactive") {
+      mediaRecorderRef.current.stop();
+    }
+  };
+
+  const sendMessage = async (
+    overrideText?: string,
+    editOptions?: { editMessageId: number; imageDataUrl?: string | null; contextLabel?: string | null }
+  ) => {
     const text = (overrideText ?? input).trim();
-    if (!text && !attachedImage) return;
+    const pendingImages = editOptions ? parseMessageImages(editOptions.imageDataUrl) : attachedImages;
+    const pendingSerialized = serializeMessageImages(pendingImages);
+    const replyContext = replyTo
+      ? `↩ ${replyTo.role === "assistant" ? "Paco" : "Vous"} : « ${replyTo.preview.slice(0, 88)} »`
+      : null;
+    const pendingCtx = editOptions ? (editOptions.contextLabel ?? null) : (replyContext || contextLabel);
+    if (!text && pendingImages.length === 0) return;
     if (sending) return;
 
     setSending(true);
     setStreamingText("");
+    setStreamStatus(null);
+    setEditingMsgId(null);
+    userScrolledUpRef.current = false;
     streamBufferRef.current = "";
     displayedLenRef.current = 0;
     streamDoneRef.current = false;
     finalPayloadRef.current = null;
 
-    const pendingImg = attachedImage;
-    const pendingCtx = contextLabel;
-    if (!overrideText) setInput("");
-    setAttachedImage(null);
-    setContextLabel(null);
+    if (!overrideText && !editOptions) {
+      setInput("");
+      setAttachedImages([]);
+      setContextLabel(null);
+      setReplyTo(null);
+    }
 
     const tempUserId = -Date.now();
     const optimisticUserMsg: PacoMessageRow = {
       id: tempUserId,
       thread_id: activeThreadId ?? 0,
       role: "user",
-      content: text || "Analyse cette capture de graphique selon ma stratégie Double Structure.",
-      image_data_url: pendingImg,
+      content:
+        text ||
+        (pendingImages.length > 1
+          ? `Analyse ces ${pendingImages.length} captures de graphique selon ma stratégie Double Structure.`
+          : "Analyse cette capture de graphique selon ma stratégie Double Structure."),
+      image_data_url: pendingSerialized,
       context_label: pendingCtx,
       created_at: new Date().toISOString(),
     };
-    setMessages((prev) => [...prev, optimisticUserMsg]);
+
+    if (editOptions) {
+      setMessages((prev) => {
+        const idx = prev.findIndex((m) => m.id === editOptions.editMessageId);
+        const kept = idx >= 0 ? prev.slice(0, idx) : prev;
+        return [...kept, optimisticUserMsg];
+      });
+    } else {
+      setMessages((prev) => [...prev, optimisticUserMsg]);
+    }
 
     // Smooth ChatGPT-like human typing cadence (~2-3 chars every 24ms)
     let finishedPromiseResolve: (() => void) | null = null;
@@ -346,6 +523,7 @@ export function PacoView({ draft, onDraftConsumed, onNotify }: PacoViewProps) {
         setStreamingText(full.slice(0, nextLen));
       } else if (streamDoneRef.current) {
         window.clearInterval(typer);
+        typerIntervalRef.current = null;
         const finalData = finalPayloadRef.current;
         if (finalData) {
           setActiveThreadId(Number(finalData.thread.id));
@@ -359,15 +537,21 @@ export function PacoView({ draft, onDraftConsumed, onNotify }: PacoViewProps) {
         finishedPromiseResolve?.();
       }
     }, 24);
+    typerIntervalRef.current = typer;
+
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
 
     try {
       const res = await fetch("/api/paco/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        signal: controller.signal,
         body: JSON.stringify({
           thread_id: activeThreadId,
+          edit_message_id: editOptions?.editMessageId,
           message: text,
-          image_data_url: pendingImg,
+          image_data_urls: pendingImages,
           context_label: pendingCtx,
         }),
       });
@@ -401,7 +585,10 @@ export function PacoView({ draft, onDraftConsumed, onNotify }: PacoViewProps) {
             );
           } else if (evt.type === "delta" && typeof evt.text === "string") {
             streamBufferRef.current += evt.text;
+          } else if (evt.type === "status" && typeof evt.text === "string") {
+            setStreamStatus(evt.text);
           } else if (evt.type === "done") {
+            setStreamStatus(null);
             finalPayloadRef.current = {
               thread: evt.thread as PacoThreadRow,
               assistantMessage: evt.assistantMessage as PacoMessageRow,
@@ -416,15 +603,25 @@ export function PacoView({ draft, onDraftConsumed, onNotify }: PacoViewProps) {
       streamDoneRef.current = true;
       await typingFinished;
     } catch (e) {
+      if (e instanceof DOMException && e.name === "AbortError") {
+        return;
+      }
       window.clearInterval(typer);
+      typerIntervalRef.current = null;
       setMessages((prev) => prev.filter((m) => m.id !== tempUserId));
       setStreamingText("");
-      if (!overrideText) setInput(text);
-      setAttachedImage(pendingImg);
-      setContextLabel(pendingCtx);
+      if (!overrideText && !editOptions) {
+        setInput(text);
+        setAttachedImages(pendingImages);
+        setContextLabel(pendingCtx);
+      }
       onNotify?.("err", e instanceof Error ? e.message : "Erreur Paco");
     } finally {
-      window.clearInterval(typer);
+      if (typerIntervalRef.current !== null) {
+        window.clearInterval(typerIntervalRef.current);
+        typerIntervalRef.current = null;
+      }
+      abortControllerRef.current = null;
       setSending(false);
     }
   };
@@ -485,23 +682,23 @@ export function PacoView({ draft, onDraftConsumed, onNotify }: PacoViewProps) {
   return (
     <div className="space-y-4">
       {/* Sub-navigation bar */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="inline-flex rounded-[10px] border border-[var(--border)] bg-[var(--surface)] p-0.5 text-[12.5px]">
+      <div className="flex flex-wrap items-center justify-between gap-2.5">
+        <div className="inline-flex rounded-[11px] border border-[var(--border)] bg-[var(--surface)] p-1 text-[12.5px]">
           <button
             type="button"
             onClick={() => setSubTab("chat")}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[7px] font-medium transition cursor-pointer ${
-              subTab === "chat" ? "pill-active" : "text-[var(--text-secondary)] hover:text-[var(--foreground)]"
+            className={`inline-flex items-center gap-1.5 h-8 px-3.5 rounded-[8px] font-medium transition cursor-pointer ${
+              subTab === "chat" ? "pill-active shadow-2xs" : "text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)]"
             }`}
           >
-            <MessageSquare className="size-3.5" />
+            <PacoBadgeIcon active={subTab === "chat"} className="size-3.5" />
             Discussion
           </button>
           <button
             type="button"
             onClick={() => setSubTab("memory")}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[7px] font-medium transition cursor-pointer ${
-              subTab === "memory" ? "pill-active" : "text-[var(--text-secondary)] hover:text-[var(--foreground)]"
+            className={`inline-flex items-center gap-1.5 h-8 px-3.5 rounded-[8px] font-medium transition cursor-pointer ${
+              subTab === "memory" ? "pill-active shadow-2xs" : "text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)]"
             }`}
           >
             <BookMarked className="size-3.5" />
@@ -509,20 +706,20 @@ export function PacoView({ draft, onDraftConsumed, onNotify }: PacoViewProps) {
           </button>
         </div>
 
-        <div className="flex items-center gap-2 text-[12px] font-mono">
-          <span className="inline-flex items-center gap-1.5 h-8 px-3 rounded-full border border-[var(--border)] bg-[var(--surface)] text-[var(--text-secondary)]">
+        <div className="flex flex-wrap items-center gap-2 text-[12px] min-w-0">
+          <span className="inline-flex items-center gap-1.5 h-8 px-3 rounded-full border border-[var(--border)] bg-[var(--surface)] font-mono text-[11.5px] text-[var(--text-secondary)]">
             <span
               className={`size-1.5 rounded-full ${
-                openaiConfigured ? "bg-[var(--brand-primary)]" : "bg-[var(--warning)]"
+                openaiConfigured ? "bg-[var(--success)]" : "bg-[var(--warning)]"
               }`}
             />
-            {openaiConfigured ? `OpenAI · ${modelName}` : "OPENAI_API_KEY à configurer"}
+            {openaiConfigured ? modelName : "GEMINI_API_KEY / OPENAI_API_KEY à configurer"}
           </span>
           {subTab === "chat" && (
             <button
               type="button"
               onClick={startNewThread}
-              className="btn-surface inline-flex items-center gap-1.5 h-8 px-3 text-[12px] font-sans font-medium cursor-pointer"
+              className="btn-jade inline-flex items-center gap-1.5 h-8 px-3.5 text-[12px] font-medium shrink-0 cursor-pointer"
             >
               <Plus className="size-3.5" />
               Nouveau chat
@@ -539,64 +736,103 @@ export function PacoView({ draft, onDraftConsumed, onNotify }: PacoViewProps) {
 
       {subTab === "chat" ? (
         <div className="grid grid-cols-1 lg:grid-cols-[240px_1fr] gap-4 min-h-[580px]">
-          {/* Threads rail */}
-          <aside className="ac-card p-3 flex flex-col gap-2 max-h-[640px]">
-            <div className="flex items-center justify-between px-1.5 pb-1 border-b border-[var(--border-subtle)]">
-              <span className="text-[11px] font-medium uppercase tracking-[0.1em] text-[var(--text-muted)]">
+          {/* Threads rail with search */}
+          <aside className="ac-card p-3 flex flex-col gap-2.5 max-h-[640px] min-w-0">
+            <div className="flex items-center justify-between px-1.5 pb-1.5 border-b border-[var(--border-subtle)]">
+              <span className="text-[12px] font-semibold text-[var(--foreground)]">
                 Historique
               </span>
-              <span className="text-[11px] font-mono text-[var(--text-muted)]">{threads.length}</span>
+              <span className="inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-full bg-[var(--surface-inset)] text-[11px] font-mono text-[var(--text-secondary)]">
+                {threads.length}
+              </span>
+            </div>
+            <div className="relative">
+              <Search className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 size-3.5 text-[var(--text-muted)]" />
+              <input
+                type="text"
+                value={threadSearch}
+                onChange={(e) => setThreadSearch(e.target.value)}
+                placeholder="Rechercher…"
+                style={{ paddingLeft: "2rem" }}
+                className="w-full h-8 rounded-[9px] border border-[var(--border)] bg-[var(--input-bg)] pr-3 text-[12px] text-[var(--foreground)] placeholder:text-[var(--text-muted)]"
+              />
             </div>
             <div className="flex-1 overflow-y-auto space-y-1">
               {loadingThreads ? (
                 <p className="px-2 py-4 text-[12px] text-[var(--text-muted)]">Chargement…</p>
-              ) : threads.length === 0 ? (
+              ) : threads.filter((t) => !threadSearch.trim() || t.title.toLowerCase().includes(threadSearch.trim().toLowerCase())).length === 0 ? (
                 <p className="px-2 py-4 text-[12px] text-[var(--text-muted)]">
-                  Aucune discussion. Pose ta première question à Paco.
+                  Aucune discussion.
                 </p>
               ) : (
-                threads.map((t) => {
-                  const selected = Number(t.id) === activeThreadId;
-                  return (
-                    <div
-                      key={t.id}
-                      className={`group flex items-center justify-between gap-1 rounded-[8px] px-2.5 py-2 text-[12.5px] border transition ${
-                        selected
-                          ? "bg-[var(--surface-selected)] border-[var(--border-control)] text-[var(--foreground)] font-medium"
-                          : "border-transparent text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)]"
-                      }`}
-                    >
-                      <button
-                        type="button"
-                        onClick={() => selectThread(Number(t.id))}
-                        className="flex-1 text-left truncate cursor-pointer"
-                        title={t.title}
+                threads
+                  .filter((t) => !threadSearch.trim() || t.title.toLowerCase().includes(threadSearch.trim().toLowerCase()))
+                  .map((t) => {
+                    const selected = Number(t.id) === activeThreadId;
+                    return (
+                      <div
+                        key={t.id}
+                        className={`group relative flex items-center justify-between gap-2 rounded-[9px] px-2.5 py-2 text-[12.5px] transition ${
+                          selected
+                            ? "bg-[var(--surface-selected)] text-[var(--foreground)] font-medium"
+                            : "text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)]"
+                        }`}
                       >
-                        {t.title}
-                      </button>
-                      <button
-                        type="button"
-                        aria-label="Supprimer la discussion"
-                        onClick={() => deleteThread(Number(t.id))}
-                        className="opacity-0 group-hover:opacity-100 text-[var(--text-muted)] hover:text-[var(--danger)] transition cursor-pointer"
-                      >
-                        <Trash2 className="size-3.5" />
-                      </button>
-                    </div>
-                  );
-                })
+                        {selected && (
+                          <span
+                            aria-hidden="true"
+                            className="absolute left-0 top-1.5 bottom-1.5 w-[3px] rounded-r-full bg-[var(--brand-primary)]"
+                          />
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => selectThread(Number(t.id))}
+                          className="flex flex-1 min-w-0 items-center gap-2 text-left cursor-pointer"
+                          title={t.title}
+                        >
+                          <PacoBadgeIcon active={selected} className="size-3.5" />
+                          <span className="truncate">{t.title}</span>
+                        </button>
+                        <button
+                          type="button"
+                          aria-label="Supprimer la discussion"
+                          onClick={() => deleteThread(Number(t.id))}
+                          className="opacity-0 group-hover:opacity-100 text-[var(--text-muted)] hover:text-[var(--danger)] transition cursor-pointer"
+                        >
+                          <Trash2 className="size-3.5" />
+                        </button>
+                      </div>
+                    );
+                  })
               )}
             </div>
           </aside>
 
-          {/* Main Chat Panel */}
+          {/* Main Chat Panel (composer integrated at bottom) */}
           <section className="ac-card flex flex-col max-h-[640px] min-h-[540px] overflow-hidden">
             {/* Messages list */}
-            <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-4">
+            <div
+              ref={messagesContainerRef}
+              onScroll={(e) => {
+                const el = e.currentTarget;
+                const distFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+                userScrolledUpRef.current = distFromBottom > 60;
+              }}
+              className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-4"
+            >
               {messages.length === 0 ? (
                 <div className="h-full flex flex-col items-center justify-center text-center max-w-md mx-auto py-8 space-y-4">
-                  <div className="inline-flex size-11 items-center justify-center rounded-[12px] border border-[var(--border-control)] bg-[var(--surface-inset)] text-[var(--brand-primary)]">
-                    <PacoNavIcon active className="size-5" />
+                  <div className="relative inline-flex">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src="/paco-avatar.jpg"
+                      alt="Paco"
+                      className="size-16 rounded-full object-cover border-2 border-[var(--brand-primary)] shadow-xs"
+                    />
+                    <span
+                      aria-hidden="true"
+                      className="absolute bottom-0.5 right-0.5 size-3.5 rounded-full bg-[var(--success)] ring-2 ring-[var(--surface)]"
+                    />
                   </div>
                   <div className="space-y-1">
                     <h2 className="text-[15px] font-semibold text-[var(--foreground)]">Paco · Copilote Double Structure</h2>
@@ -619,8 +855,28 @@ export function PacoView({ draft, onDraftConsumed, onNotify }: PacoViewProps) {
                   </div>
                 </div>
               ) : (
-                messages.map((msg) => {
+                messages.map((msg, msgIdx) => {
                   const isUser = msg.role === "user";
+                  const msgImages = parseMessageImages(msg.image_data_url);
+                  const { cleanText, annotations } = isUser
+                    ? { cleanText: msg.content, annotations: null }
+                    : extractPacoAnnotations(msg.content);
+
+                  // Find the most recent preceding user message with images for annotation overlay
+                  let annotatedSrc: string | null = null;
+                  if (!isUser && annotations) {
+                    for (let i = msgIdx - 1; i >= 0; i--) {
+                      const prev = messages[i];
+                      if (prev.role === "user") {
+                        const prevImgs = parseMessageImages(prev.image_data_url);
+                        if (prevImgs.length > 0) {
+                          annotatedSrc = prevImgs[annotations.imageIndex] ?? prevImgs[0];
+                          break;
+                        }
+                      }
+                    }
+                  }
+
                   const timeLabel = msg.created_at
                     ? new Date(msg.created_at).toLocaleTimeString("fr-FR", {
                         hour: "2-digit",
@@ -633,20 +889,34 @@ export function PacoView({ draft, onDraftConsumed, onNotify }: PacoViewProps) {
                       className={`flex items-end gap-2.5 ${isUser ? "justify-end" : "justify-start"}`}
                     >
                       {!isUser && (
-                        <div
-                          aria-hidden="true"
-                          className="mb-0.5 inline-flex size-7 shrink-0 items-center justify-center rounded-full border border-[#007F5F]/40 bg-[#007F5F]/15 text-[11.5px] font-semibold text-[#34D399]"
-                        >
-                          P
-                        </div>
+                        /* eslint-disable-next-line @next/next/no-img-element */
+                        <img
+                          src="/paco-avatar.jpg"
+                          alt="Paco"
+                          className="mb-0.5 size-8 shrink-0 rounded-full object-cover ring-2 ring-[#2B6B61]/25"
+                        />
                       )}
 
                       <div
-                        className={`max-w-[85%] sm:max-w-[76%] px-4 py-3 space-y-2 border shadow-2xs ${
-                          isUser
-                            ? "rounded-[18px] rounded-br-[4px] bg-[#0B3B2D] border-[#15614A] text-[#F1FAF6]"
-                            : "rounded-[18px] rounded-bl-[4px] bg-[var(--surface-inset)] border-[var(--border-control)] text-[var(--foreground)]"
+                        className={`group relative max-w-[85%] sm:max-w-[76%] px-4 py-3 space-y-2 ${
+                          isUser ? "paco-bubble-user" : "paco-bubble-ai"
                         }`}
+                        style={
+                          isUser
+                            ? {
+                                background: "linear-gradient(135deg, #16423C 0%, #1F5950 100%)",
+                                border: "1px solid #2B6B61",
+                                color: "#FFFFFF",
+                                borderRadius: "18px 18px 4px 18px",
+                                boxShadow: "0 4px 14px rgba(22, 66, 60, 0.22)",
+                              }
+                            : {
+                                backgroundColor: "var(--surface-inset)",
+                                border: "1px solid var(--border)",
+                                color: "var(--foreground)",
+                                borderRadius: "18px 18px 18px 4px",
+                              }
+                        }
                       >
                         {(!isUser || msg.context_label) && (
                           <div className="flex items-center justify-between gap-3 text-[11.5px]">
@@ -657,7 +927,7 @@ export function PacoView({ draft, onDraftConsumed, onNotify }: PacoViewProps) {
                               <span
                                 className={`px-2 py-0.5 rounded-full text-[10.5px] font-mono ${
                                   isUser
-                                    ? "bg-black/25 text-[#A7F3D0] border border-white/10"
+                                    ? "bg-black/25 text-[#BCE5DC] border border-white/10"
                                     : "bg-[var(--surface)] text-[var(--text-secondary)] border border-[var(--border)]"
                                 }`}
                               >
@@ -667,32 +937,163 @@ export function PacoView({ draft, onDraftConsumed, onNotify }: PacoViewProps) {
                           </div>
                         )}
 
-                        {msg.image_data_url && (
-                          <button
-                            type="button"
-                            onClick={() => setPreviewImg(msg.image_data_url)}
-                            className="block overflow-hidden rounded-[10px] border border-white/15 cursor-zoom-in"
-                          >
-                            {/* eslint-disable-next-line @next/next/no-img-element */}
-                            <img
-                              src={msg.image_data_url}
-                              alt="Capture graphique"
-                              className="max-h-60 w-auto object-contain bg-black/30"
-                            />
-                          </button>
-                        )}
-
-                        <FormattedMessage content={msg.content} />
-
-                        {timeLabel && (
-                          <div
-                            className={`text-right text-[10.5px] font-mono ${
-                              isUser ? "text-[#A7F3D0]/75" : "text-[var(--text-muted)]"
-                            }`}
-                          >
-                            {timeLabel}
+                        {msgImages.length > 0 && (
+                          <div className="space-y-2">
+                            <div
+                              className={`grid gap-2 ${
+                                msgImages.length === 1 ? "grid-cols-1" : "grid-cols-2 sm:grid-cols-3"
+                              }`}
+                            >
+                              {msgImages.map((imgUrl, idx) => (
+                                <button
+                                  key={`${msg.id}-img-${idx}`}
+                                  type="button"
+                                  onClick={() => setPreviewImg(imgUrl)}
+                                  className="relative block overflow-hidden rounded-[10px] border border-[var(--border)] cursor-zoom-in bg-white"
+                                >
+                                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                                  <img
+                                    src={imgUrl}
+                                    alt={isUser ? `Capture graphique ${idx + 1}` : "Schéma généré par Paco"}
+                                    className={`w-full object-contain ${
+                                      msgImages.length === 1 ? "max-h-80" : "h-28 object-cover"
+                                    }`}
+                                  />
+                                  {msgImages.length > 1 && (
+                                    <span className="absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded bg-black/65 text-[10px] font-mono text-white">
+                                      #{idx + 1}
+                                    </span>
+                                  )}
+                                </button>
+                              ))}
+                            </div>
+                            {!isUser && msgImages.length === 1 && (
+                              <div className="flex items-center justify-end gap-2">
+                                <a
+                                  href={msgImages[0]}
+                                  download={`paco-schema-${msg.id}.png`}
+                                  className="btn-surface inline-flex items-center gap-1 h-7 px-2.5 text-[11px] font-medium"
+                                >
+                                  <Download className="size-3" />
+                                  Télécharger PNG
+                                </a>
+                              </div>
+                            )}
                           </div>
                         )}
+
+                        {isUser && editingMsgId === msg.id ? (
+                          <div className="space-y-2 min-w-[240px]">
+                            <textarea
+                              rows={3}
+                              value={editingText}
+                              onChange={(e) => setEditingText(e.target.value)}
+                              className="w-full rounded-[9px] border border-white/25 bg-black/25 px-3 py-2 text-[13.5px] text-white focus:outline-none"
+                            />
+                            <div className="flex items-center justify-end gap-2">
+                              <button
+                                type="button"
+                                onClick={() => setEditingMsgId(null)}
+                                className="h-7 px-2.5 rounded-[7px] text-[12px] text-white/75 hover:text-white cursor-pointer"
+                              >
+                                Annuler
+                              </button>
+                              <button
+                                type="button"
+                                disabled={!editingText.trim() || sending}
+                                onClick={() =>
+                                  void sendMessage(editingText, {
+                                    editMessageId: msg.id,
+                                    imageDataUrl: msg.image_data_url,
+                                    contextLabel: msg.context_label,
+                                  })
+                                }
+                                className="h-7 px-3 rounded-[7px] bg-white text-[#16423C] text-[12px] font-medium hover:bg-white/90 disabled:opacity-50 cursor-pointer"
+                              >
+                                Enregistrer &amp; relancer
+                              </button>
+                            </div>
+                          </div>
+                        ) : (
+                          <>
+                            {annotations && annotatedSrc && (
+                              <AnnotatedChartCard
+                                imageSrc={annotatedSrc}
+                                annotations={annotations}
+                                onZoom={(url) => setPreviewImg(url)}
+                                onNotify={onNotify}
+                                onOpportunitySaved={onOpportunitySaved}
+                              />
+                            )}
+                            {cleanText && <FormattedMessage content={cleanText} />}
+                          </>
+                        )}
+
+                        <div className="flex items-center justify-end gap-2.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const snippet = cleanText.replace(/\s+/g, " ").trim().slice(0, 110);
+                              setReplyTo({
+                                id: msg.id,
+                                role: msg.role,
+                                preview: snippet || (msgImages.length > 0 ? "Capture de graphique" : "Message"),
+                              });
+                              textareaRef.current?.focus();
+                            }}
+                            title="Répondre à ce message"
+                            aria-label="Répondre à ce message"
+                            style={isUser ? { color: "rgba(255, 255, 255, 0.8)" } : undefined}
+                            className={`inline-flex items-center gap-1 text-[11px] transition cursor-pointer ${
+                              isUser ? "opacity-85 hover:opacity-100" : "text-[var(--text-muted)] hover:text-[var(--foreground)]"
+                            }`}
+                          >
+                            <Reply className="size-3" />
+                            <span>Répondre</span>
+                          </button>
+                          {!isUser && (
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                await navigator.clipboard.writeText(cleanText);
+                                setCopiedMsgId(msg.id);
+                                setTimeout(() => setCopiedMsgId(null), 1500);
+                              }}
+                              title="Copier la réponse"
+                              aria-label="Copier la réponse"
+                              className="inline-flex items-center gap-1 text-[11px] text-[var(--text-muted)] hover:text-[var(--foreground)] transition cursor-pointer"
+                            >
+                              {copiedMsgId === msg.id ? <Check className="size-3 text-[var(--success)]" /> : <Copy className="size-3" />}
+                              <span>{copiedMsgId === msg.id ? "Copié" : "Copier"}</span>
+                            </button>
+                          )}
+                          {isUser && msg.id > 0 && !sending && editingMsgId !== msg.id && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingMsgId(msg.id);
+                                setEditingText(msg.content);
+                              }}
+                              title="Modifier cette question"
+                              aria-label="Modifier cette question"
+                              style={{ color: "rgba(255, 255, 255, 0.8)" }}
+                              className="inline-flex items-center gap-1 text-[11px] hover:opacity-100 opacity-85 transition cursor-pointer"
+                            >
+                              <Pencil className="size-3" />
+                              <span>Modifier</span>
+                            </button>
+                          )}
+                          {timeLabel && (
+                            <span
+                              style={isUser ? { color: "rgba(210, 240, 234, 0.85)" } : undefined}
+                              className={`text-[10.5px] font-mono ${
+                                isUser ? "" : "text-[var(--text-muted)]"
+                              }`}
+                            >
+                              {timeLabel}
+                            </span>
+                          )}
+                        </div>
                       </div>
                     </div>
                   );
@@ -701,26 +1102,72 @@ export function PacoView({ draft, onDraftConsumed, onNotify }: PacoViewProps) {
 
               {sending && (
                 <div className="flex items-end gap-2.5 justify-start">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src="/paco-avatar.jpg"
+                    alt="Paco"
+                    className="mb-0.5 size-8 shrink-0 rounded-full object-cover ring-2 ring-[#2B6B61]/25"
+                  />
                   <div
-                    aria-hidden="true"
-                    className="mb-0.5 inline-flex size-7 shrink-0 items-center justify-center rounded-full border border-[#007F5F]/40 bg-[#007F5F]/15 text-[11.5px] font-semibold text-[#34D399]"
+                    className="paco-bubble-ai max-w-[85%] sm:max-w-[76%] px-4 py-3 space-y-2"
+                    style={{
+                      backgroundColor: "var(--surface-inset)",
+                      border: "1px solid var(--border)",
+                      color: "var(--foreground)",
+                      borderRadius: "18px 18px 18px 4px",
+                    }}
                   >
-                    P
-                  </div>
-                  <div className="max-w-[85%] sm:max-w-[76%] rounded-[18px] rounded-bl-[4px] border border-[var(--border-control)] bg-[var(--surface-inset)] px-4 py-3 text-[var(--foreground)] space-y-2 shadow-2xs">
                     <div className="flex items-center gap-2 text-[11.5px]">
                       <span className="font-semibold text-[var(--brand-text)]">Paco</span>
-                      <span className="text-[var(--text-muted)] text-[11px]">écrit…</span>
+                      <span className="text-[var(--text-muted)] text-[11px]">
+                        {streamStatus || "écrit…"}
+                      </span>
                     </div>
-                    {streamingText ? (
-                      <div className="space-y-1">
-                        <FormattedMessage content={streamingText} />
-                        <span
-                          aria-hidden="true"
-                          className="inline-block h-3.5 w-1.5 align-middle rounded-xs bg-[var(--brand-primary)] animate-pulse"
-                        />
-                      </div>
-                    ) : (
+                    {streamingText ? (() => {
+                      const live = extractPacoAnnotations(streamingText);
+                      let liveAnnotatedSrc: string | null = null;
+                      if (live.annotations) {
+                        for (let i = messages.length - 1; i >= 0; i--) {
+                          const prev = messages[i];
+                          if (prev.role === "user") {
+                            const prevImgs = parseMessageImages(prev.image_data_url);
+                            if (prevImgs.length > 0) {
+                              liveAnnotatedSrc = prevImgs[live.annotations.imageIndex] ?? prevImgs[0];
+                              break;
+                            }
+                          }
+                        }
+                      }
+                      return (
+                        <div className="space-y-2">
+                          {live.annotations && liveAnnotatedSrc && (
+                            <AnnotatedChartCard
+                              imageSrc={liveAnnotatedSrc}
+                              annotations={live.annotations}
+                              onZoom={(url) => setPreviewImg(url)}
+                              onNotify={onNotify}
+                              onOpportunitySaved={onOpportunitySaved}
+                            />
+                          )}
+                          {live.cleanText ? (
+                            <div className="space-y-1">
+                              <FormattedMessage content={live.cleanText} />
+                              <span
+                                aria-hidden="true"
+                                className="inline-block h-3.5 w-1.5 align-middle rounded-xs bg-[var(--brand-primary)] animate-pulse"
+                              />
+                            </div>
+                          ) : (
+                            <div className="flex items-center gap-1.5 py-1 text-[12px] text-[var(--text-muted)]">
+                              <span className="size-1.5 rounded-full bg-[var(--brand-primary)] animate-bounce [animation-delay:-0.25s]" />
+                              <span className="size-1.5 rounded-full bg-[var(--brand-primary)] animate-bounce [animation-delay:-0.12s]" />
+                              <span className="size-1.5 rounded-full bg-[var(--brand-primary)] animate-bounce" />
+                              <span className="ml-1">Préparation du tracé…</span>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })() : (
                       <div className="flex items-center gap-1.5 py-1">
                         <span className="size-1.5 rounded-full bg-[var(--brand-primary)] animate-bounce [animation-delay:-0.25s]" />
                         <span className="size-1.5 rounded-full bg-[var(--brand-primary)] animate-bounce [animation-delay:-0.12s]" />
@@ -733,24 +1180,51 @@ export function PacoView({ draft, onDraftConsumed, onNotify }: PacoViewProps) {
               <div ref={bottomRef} />
             </div>
 
-            {/* Composer */}
-            <div className="border-t border-[var(--border)] bg-[var(--sidebar)] p-3 space-y-2.5">
-              {(attachedImage || contextLabel) && (
+            {/* Integrated Composer */}
+            <div className="border-t border-[var(--border)] bg-[var(--surface)] p-3 space-y-2.5">
+              {replyTo && (
+                <div className="flex items-center justify-between gap-2 rounded-[10px] border-l-[3px] border-l-[var(--brand-primary)] border border-[var(--border)] bg-[var(--surface-inset)] px-3 py-2 text-[12px]">
+                  <div className="min-w-0">
+                    <span className="font-semibold text-[var(--brand-text)]">
+                      En réponse à {replyTo.role === "assistant" ? "Paco" : "vous"}
+                    </span>
+                    <p className="text-[var(--text-secondary)] truncate mt-0.5">« {replyTo.preview} »</p>
+                  </div>
+                  <button
+                    type="button"
+                    aria-label="Annuler la réponse"
+                    onClick={() => setReplyTo(null)}
+                    className="shrink-0 text-[var(--text-muted)] hover:text-[var(--foreground)] cursor-pointer"
+                  >
+                    <X className="size-3.5" />
+                  </button>
+                </div>
+              )}
+
+              {(attachedImages.length > 0 || contextLabel) && (
                 <div className="flex flex-wrap items-center gap-2">
-                  {attachedImage && (
-                    <div className="relative inline-flex items-center gap-2 rounded-[8px] border border-[var(--border-control)] bg-[var(--surface)] p-1.5 pr-7">
+                  {attachedImages.map((imgUrl, idx) => (
+                    <div
+                      key={`attached-${idx}`}
+                      className="relative inline-flex items-center gap-2 rounded-[9px] border border-[var(--border-control)] bg-[var(--surface-inset)] p-1.5 pr-7"
+                    >
                       {/* eslint-disable-next-line @next/next/no-img-element */}
-                      <img src={attachedImage} alt="Aperçu" className="h-10 w-16 rounded object-cover" />
-                      <span className="text-[11.5px] text-[var(--text-secondary)]">Capture prête</span>
+                      <img src={imgUrl} alt={`Capture ${idx + 1}`} className="h-10 w-16 rounded object-cover" />
+                      <span className="text-[11.5px] font-mono text-[var(--text-secondary)]">#{idx + 1}</span>
                       <button
                         type="button"
-                        aria-label="Retirer l'image"
-                        onClick={() => setAttachedImage(null)}
+                        aria-label={`Retirer l'image ${idx + 1}`}
+                        onClick={() => setAttachedImages((prev) => prev.filter((_, i) => i !== idx))}
                         className="absolute right-1.5 top-1.5 text-[var(--text-muted)] hover:text-[var(--foreground)] cursor-pointer"
                       >
                         <X className="size-3.5" />
                       </button>
                     </div>
+                  ))}
+                  {attachedImages.length > 0 && (
+                    <span className="text-[11px] font-mono text-[var(--text-muted)] px-1">
+                      {attachedImages.length}/5 images
+                    </span>
                   )}
                   {contextLabel && (
                     <span className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-full border border-[var(--border-control)] bg-[var(--surface)] text-[11.5px] font-mono text-[var(--text-secondary)]">
@@ -768,43 +1242,102 @@ export function PacoView({ draft, onDraftConsumed, onNotify }: PacoViewProps) {
                 </div>
               )}
 
+              {recording && (
+                <div className="flex items-center justify-between gap-3 rounded-[10px] border border-[var(--danger-border)] bg-[var(--danger-bg)] px-3.5 py-2 text-[12.5px]">
+                  <div className="flex items-center gap-2 text-[var(--danger)] font-medium">
+                    <span className="size-2 rounded-full bg-[var(--danger)] animate-pulse" />
+                    <span>Enregistrement vocal…</span>
+                    <span className="font-mono">
+                      {String(Math.floor(recordSeconds / 60)).padStart(2, "0")}:
+                      {String(recordSeconds % 60).padStart(2, "0")}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => stopVoiceRecording(true)}
+                      className="text-[12px] text-[var(--text-secondary)] hover:text-[var(--foreground)] cursor-pointer"
+                    >
+                      Annuler
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => stopVoiceRecording(false)}
+                      className="btn-jade h-7 px-3 text-[12px] cursor-pointer"
+                    >
+                      Transcrire
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {transcribing && (
+                <div className="text-[12px] text-[var(--text-muted)] px-1">
+                  Transcription de ta note vocale en cours…
+                </div>
+              )}
+
               <div className="flex items-end gap-2">
                 <input
                   ref={fileInputRef}
                   type="file"
                   accept="image/*"
+                  multiple
                   className="hidden"
                   onChange={(e) => {
-                    const file = e.target.files?.[0];
-                    if (file) void handleImageFile(file);
+                    if (e.target.files && e.target.files.length > 0) {
+                      void handleImageFiles(e.target.files);
+                    }
                     e.target.value = "";
                   }}
                 />
                 <button
                   type="button"
+                  disabled={attachedImages.length >= 5}
                   onClick={() => fileInputRef.current?.click()}
-                  title="Joindre une capture de graphique"
-                  aria-label="Joindre une capture de graphique"
-                  className="btn-surface inline-flex size-10 shrink-0 items-center justify-center cursor-pointer"
+                  title={`Joindre jusqu'à 5 captures (${attachedImages.length}/5)`}
+                  aria-label="Joindre des captures de graphique"
+                  className="btn-surface relative inline-flex size-10 shrink-0 items-center justify-center cursor-pointer disabled:opacity-45"
                 >
                   <ImagePlus className="size-4" />
+                  {attachedImages.length > 0 && (
+                    <span className="absolute -top-1 -right-1 inline-flex size-4 items-center justify-center rounded-full bg-[var(--brand-primary)] text-[9.5px] font-bold text-white">
+                      {attachedImages.length}
+                    </span>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  disabled={transcribing}
+                  onClick={() => (recording ? stopVoiceRecording(false) : void startVoiceRecording())}
+                  title={recording ? "Arrêter et transcrire" : "Note vocale"}
+                  aria-label={recording ? "Arrêter et transcrire" : "Note vocale"}
+                  className={`inline-flex size-10 shrink-0 items-center justify-center rounded-[10px] border transition cursor-pointer ${
+                    recording
+                      ? "border-[var(--danger)] bg-[var(--danger-bg)] text-[var(--danger)]"
+                      : "btn-surface"
+                  }`}
+                >
+                  {recording ? <Square className="size-3.5 fill-current" /> : <Mic className="size-4" />}
                 </button>
                 <textarea
+                  ref={textareaRef}
                   rows={2}
                   value={input}
                   onChange={(e) => setInput(e.target.value)}
                   onPaste={(e) => {
                     const items = e.clipboardData?.items;
                     if (!items) return;
+                    const pastedFiles: File[] = [];
                     for (const item of items) {
                       if (item.type.startsWith("image/")) {
                         const file = item.getAsFile();
-                        if (file) {
-                          e.preventDefault();
-                          void handleImageFile(file);
-                          break;
-                        }
+                        if (file) pastedFiles.push(file);
                       }
+                    }
+                    if (pastedFiles.length > 0) {
+                      e.preventDefault();
+                      void handleImageFiles(pastedFiles);
                     }
                   }}
                   onKeyDown={(e) => {
@@ -813,18 +1346,31 @@ export function PacoView({ draft, onDraftConsumed, onNotify }: PacoViewProps) {
                       void sendMessage();
                     }
                   }}
-                  placeholder="Pose ta question à Paco ou colle une capture graphique (Ctrl+V)..."
+                  placeholder="Pose ta question à Paco, dicte une note vocale ou colle jusqu'à 5 captures (Ctrl+V)..."
                   className="flex-1 resize-none rounded-[9px] border border-[var(--border-control)] bg-[var(--input-bg)] px-3 py-2 text-[13px] text-[var(--foreground)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--brand-primary)] transition"
                 />
-                <button
-                  type="button"
-                  disabled={sending || (!input.trim() && !attachedImage)}
-                  onClick={() => void sendMessage()}
-                  className="btn-jade inline-flex h-10 px-4 shrink-0 items-center justify-center gap-1.5 text-[13px] disabled:opacity-40 cursor-pointer"
-                >
-                  <Send className="size-3.5" />
-                  <span className="hidden sm:inline">Envoyer</span>
-                </button>
+                {sending ? (
+                  <button
+                    type="button"
+                    onClick={stopGeneration}
+                    title="Interrompre la réponse de Paco"
+                    aria-label="Interrompre la réponse de Paco"
+                    className="inline-flex h-10 px-4 shrink-0 items-center justify-center gap-1.5 rounded-[10px] border border-[var(--danger-border)] bg-[var(--danger-bg)] text-[var(--danger)] text-[13px] font-medium hover:brightness-110 transition cursor-pointer"
+                  >
+                    <Square className="size-3.5 fill-current" />
+                    <span className="hidden sm:inline">Stop</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={transcribing || (!input.trim() && attachedImages.length === 0)}
+                    onClick={() => void sendMessage()}
+                    className="btn-jade inline-flex h-10 px-4 shrink-0 items-center justify-center gap-1.5 text-[13px] disabled:opacity-40 cursor-pointer"
+                  >
+                    <Send className="size-3.5" />
+                    <span className="hidden sm:inline">Envoyer</span>
+                  </button>
+                )}
               </div>
             </div>
           </section>

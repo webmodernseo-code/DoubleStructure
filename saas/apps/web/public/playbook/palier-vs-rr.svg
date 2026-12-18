@@ -1,0 +1,188 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" width="1600" height="900" role="img" aria-labelledby="title desc">
+  <title id="title">Palier Actif (Risque 1 R) vs Ratio R:R (≥ 2,5)</title>
+  <desc id="desc">Schéma pédagogique montrant comment le palier actif (1 % = 250 €) fixe le risque maximal au SL tandis que le Ratio R:R ≥ 2,5 fixe un potentiel de gain d'au moins +625 € au TP.</desc>
+
+  <defs>
+    <style>
+      .font-sans { font-family: 'Poppins', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; }
+      .eyebrow { font-size: 13px; font-weight: 600; letter-spacing: 2px; fill: #64748B; }
+      .main-title { font-size: 31px; font-weight: 700; fill: #0F172A; letter-spacing: -0.4px; }
+      .card-title { font-size: 18px; font-weight: 600; fill: #0F172A; }
+      .sub-title { font-size: 13px; font-weight: 400; fill: #475569; }
+      .label-dark { font-size: 13px; font-weight: 600; fill: #1E293B; }
+      .label-muted { font-size: 12.5px; font-weight: 400; fill: #475569; }
+      .label-green { font-size: 13.5px; font-weight: 600; fill: #16423C; }
+      .label-green-lg { font-size: 20px; font-weight: 700; fill: #16423C; }
+      .label-red { font-size: 13.5px; font-weight: 600; fill: #B91C1C; }
+      .label-red-lg { font-size: 18px; font-weight: 700; fill: #B91C1C; }
+      .body { font-size: 13.5px; font-weight: 400; fill: #334155; }
+      .body-bold { font-size: 13.5px; font-weight: 600; fill: #0F172A; }
+    </style>
+
+    <filter id="shadow" x="-2%" y="-2%" width="104%" height="106%">
+      <feDropShadow dx="0" dy="2" stdDeviation="5" flood-color="#0F172A" flood-opacity="0.05"/>
+    </filter>
+  </defs>
+
+  <!-- Pure Cool Canvas (Zero Beige) -->
+  <rect width="1600" height="900" fill="#F8FAFC"/>
+
+  <!-- Header -->
+  <text x="800" y="46" text-anchor="middle" class="font-sans eyebrow">MONEY MANAGEMENT — DOUBLE STRUCTURE (CAPITAL 25 000 €)</text>
+  <text x="800" y="88" text-anchor="middle" class="font-sans main-title">Palier Actif (Risque 1 R) vs Ratio R:R (≥ 2,5)</text>
+
+  <!-- ===================================================================== -->
+  <!-- LEFT CARD: VISUAL CHART OF 1R (SL) VS 2.5R (TP)                       -->
+  <!-- ===================================================================== -->
+  <g filter="url(#shadow)">
+    <rect x="56" y="122" width="736" height="726" rx="18" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="1.5"/>
+  </g>
+  <text x="86" y="162" class="font-sans card-title">Visualisation sur un trade (Exemple Achat)</text>
+  <text x="86" y="184" class="font-sans sub-title">Le palier fixe la perte au SL (−250 €) · Le R:R fixe la récompense au TP (+625 €).</text>
+
+  <!-- Chart stage -->
+  <g transform="translate(86, 210)">
+    <rect width="676" height="538" rx="12" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="1.2"/>
+
+    <!-- Grid lines -->
+    <g stroke="#F1F5F9" stroke-width="1">
+      <line x1="0" y1="80" x2="676" y2="80"/>
+      <line x1="0" y1="160" x2="676" y2="160"/>
+      <line x1="0" y1="240" x2="676" y2="240"/>
+      <line x1="0" y1="320" x2="676" y2="320"/>
+      <line x1="0" y1="400" x2="676" y2="400"/>
+      <line x1="0" y1="480" x2="676" y2="480"/>
+    </g>
+
+    <!-- PROFIT ZONE (TP to Entry): height = 275px (2.5 x 110px) -->
+    <rect x="200" y="75" width="440" height="275" rx="6" fill="#2B6B61" fill-opacity="0.10" stroke="#2B6B61" stroke-opacity="0.28" stroke-width="1"/>
+    <!-- TP line -->
+    <line x1="200" y1="75" x2="640" y2="75" stroke="#16423C" stroke-width="2" stroke-dasharray="6 4"/>
+    <rect x="444" y="54" width="196" height="28" rx="6" fill="#16423C"/>
+    <text x="542" y="73" text-anchor="middle" class="font-sans" font-size="12.5" font-weight="600" fill="#FFFFFF">TP · Début Structure 1</text>
+
+    <!-- Profit Big Label inside Green Zone -->
+    <text x="420" y="196" text-anchor="middle" class="font-sans label-green-lg">Gain visé : +625 €</text>
+    <text x="420" y="222" text-anchor="middle" class="font-sans label-green">+2,5 R  (+2,5 % du capital)</text>
+    <text x="420" y="244" text-anchor="middle" class="font-sans label-muted">Ratio R:R = 2,5 × le risque</text>
+
+    <!-- ENTRY LINE -->
+    <line x1="160" y1="350" x2="640" y2="350" stroke="#0F172A" stroke-width="2"/>
+    <rect x="488" y="336" width="152" height="28" rx="6" fill="#0F172A"/>
+    <text x="564" y="355" text-anchor="middle" class="font-sans" font-size="12.5" font-weight="600" fill="#FFFFFF">Point d'Entrée</text>
+
+    <!-- RISK ZONE (Entry to SL): height = 110px (1 R) -->
+    <rect x="200" y="350" width="440" height="110" rx="6" fill="#DC2626" fill-opacity="0.09" stroke="#DC2626" stroke-opacity="0.30" stroke-width="1"/>
+    <!-- SL line -->
+    <line x1="200" y1="460" x2="640" y2="460" stroke="#B91C1C" stroke-width="2" stroke-dasharray="6 4"/>
+    <rect x="454" y="454" width="186" height="28" rx="6" fill="#B91C1C"/>
+    <text x="547" y="473" text-anchor="middle" class="font-sans" font-size="12.5" font-weight="600" fill="#FFFFFF">SL · Sous l'EMA 100</text>
+
+    <!-- Risk Big Label inside Red Zone -->
+    <text x="420" y="398" text-anchor="middle" class="font-sans label-red-lg">Perte max : −250 €</text>
+    <text x="420" y="422" text-anchor="middle" class="font-sans label-red">−1 R  (Palier actif : 1 %)</text>
+
+    <!-- EMA 100 curve passing between Entry and SL -->
+    <path d="M24 440 Q 115 432, 200 416 T 360 398" fill="none" stroke="#16423C" stroke-width="2.4" stroke-linecap="round"/>
+    <text x="32" y="428" class="font-sans label-green" font-size="12">EMA 100</text>
+
+    <!-- Candlesticks leading to Entry -->
+    <g stroke-width="1.5">
+      <line x1="46" y1="398" x2="46" y2="424" stroke="#2B6B61"/><rect x="41" y="404" width="10" height="14" rx="1.5" fill="#2B6B61"/>
+      <line x1="70" y1="388" x2="70" y2="416" stroke="#C94A4A"/><rect x="65" y="394" width="10" height="14" rx="1.5" fill="#C94A4A"/>
+      <line x1="94" y1="394" x2="94" y2="420" stroke="#2B6B61"/><rect x="89" y="400" width="10" height="12" rx="1.5" fill="#2B6B61"/>
+      <line x1="118" y1="382" x2="118" y2="408" stroke="#2B6B61"/><rect x="113" y="388" width="10" height="14" rx="1.5" fill="#2B6B61"/>
+      <line x1="142" y1="370" x2="142" y2="398" stroke="#2B6B61"/><rect x="137" y="376" width="10" height="14" rx="1.5" fill="#2B6B61"/>
+      <!-- Breakout candle at entry -->
+      <line x1="168" y1="336" x2="168" y2="386" stroke="#16423C" stroke-width="2"/><rect x="161" y="344" width="14" height="36" rx="2" fill="#2B6B61" stroke="#16423C" stroke-width="1.2"/>
+    </g>
+
+    <!-- Left Dimension Bracket: 2.5 R (TP distance) -->
+    <g stroke="#16423C" stroke-width="1.8">
+      <line x1="184" y1="77" x2="184" y2="348"/>
+      <line x1="176" y1="77" x2="192" y2="77"/>
+      <line x1="176" y1="348" x2="192" y2="348"/>
+    </g>
+    <rect x="64" y="196" width="110" height="36" rx="8" fill="#EDF5F4" stroke="#B7DDD6" stroke-width="1"/>
+    <text x="119" y="219" text-anchor="middle" class="font-sans label-green">2,5 R (TP)</text>
+
+    <!-- Left Dimension Bracket: 1 R (SL distance) -->
+    <g stroke="#B91C1C" stroke-width="1.8">
+      <line x1="184" y1="352" x2="184" y2="458"/>
+      <line x1="176" y1="352" x2="192" y2="352"/>
+      <line x1="176" y1="458" x2="192" y2="458"/>
+    </g>
+    <rect x="64" y="476" width="128" height="34" rx="8" fill="#FEF2F2" stroke="#FECACA" stroke-width="1"/>
+    <text x="128" y="498" text-anchor="middle" class="font-sans label-red">1 R = 250 €</text>
+  </g>
+
+  <!-- Bottom note inside Left Card -->
+  <rect x="86" y="766" width="676" height="58" rx="10" fill="#F1F5F9" stroke="#E2E8F0" stroke-width="1"/>
+  <text x="104" y="791" class="font-sans body">
+    <tspan class="body-bold">Calcul de lot automatique :</tspan> que votre SL soit à 25 pips ou 50 pips, la taille de lot
+  </text>
+  <text x="104" y="811" class="font-sans body">
+    s'adapte pour que la perte au SL reste exactement égale au palier actif (250 €).
+  </text>
+
+  <!-- ===================================================================== -->
+  <!-- RIGHT TOP CARD: 2 COMPLEMENTARY CONCEPTS                              -->
+  <!-- ===================================================================== -->
+  <g filter="url(#shadow)">
+    <rect x="818" y="122" width="726" height="350" rx="18" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="1.5"/>
+  </g>
+  <text x="848" y="162" class="font-sans card-title">Deux notions distinctes mais complémentaires</text>
+  <text x="848" y="184" class="font-sans sub-title">Ce que Paco a expliqué est exact à 100 % : voici comment les combiner.</text>
+
+  <!-- Box 1: Palier actif -->
+  <rect x="848" y="206" width="666" height="114" rx="12" fill="#FEF2F2" stroke="#FECACA" stroke-width="1.2"/>
+  <circle cx="878" cy="236" r="14" fill="#B91C1C"/>
+  <text x="878" y="241" text-anchor="middle" class="font-sans" font-size="13" font-weight="700" fill="#FFFFFF">1</text>
+  <text x="904" y="241" class="font-sans label-red" font-size="15.5">Palier actif (1 % = 250 €) → Protège le capital</text>
+  <text x="904" y="268" class="font-sans body">Définit votre perte maximale par trade si le Stop Loss est touché.</text>
+  <text x="904" y="290" class="font-sans body">En série de pertes (Drawdown), il baisse automatiquement : 0,7 % (175 €),</text>
+  <text x="904" y="310" class="font-sans body">puis 0,5 % (125 €), puis 0,4 % (100 €) pour freiner la baisse du compte.</text>
+
+  <!-- Box 2: Ratio R:R -->
+  <rect x="848" y="336" width="666" height="114" rx="12" fill="#EDF5F4" stroke="#B7DDD6" stroke-width="1.2"/>
+  <circle cx="878" cy="366" r="14" fill="#16423C"/>
+  <text x="878" y="371" text-anchor="middle" class="font-sans" font-size="13" font-weight="700" fill="#FFFFFF">2</text>
+  <text x="904" y="371" class="font-sans label-green" font-size="15.5">Ratio R:R (≥ 2,5) → Multiplie les gains</text>
+  <text x="904" y="398" class="font-sans body">Compare la distance du TP à celle du SL : pour 1 € risqué, on vise ≥ 2,50 €.</text>
+  <text x="904" y="420" class="font-sans body">Sur un palier à 250 €, un R:R de 2,5 représente +625 € de gain potentiel.</text>
+  <text x="904" y="440" class="font-sans body">Si le R:R est inférieur à 2,5, le setup est rejeté d'office par la méthode.</text>
+
+  <!-- ===================================================================== -->
+  <!-- RIGHT BOTTOM CARD: WHY IT WORKS (3 TRADES MATH)                       -->
+  <!-- ===================================================================== -->
+  <g filter="url(#shadow)">
+    <rect x="818" y="496" width="726" height="352" rx="18" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="1.5"/>
+  </g>
+  <text x="848" y="536" class="font-sans card-title">Exemple concret sur 3 trades (seulement 1 gagné)</text>
+  <text x="848" y="558" class="font-sans sub-title">Pourquoi vous n'avez pas besoin d'avoir raison souvent pour être rentable.</text>
+
+  <!-- 3 Trade Cards -->
+  <!-- Trade 1 -->
+  <rect x="848" y="582" width="206" height="104" rx="12" fill="#FEF2F2" stroke="#FECACA" stroke-width="1.2"/>
+  <text x="951" y="610" text-anchor="middle" class="font-sans label-dark">Trade 1 · Perte</text>
+  <text x="951" y="644" text-anchor="middle" class="font-sans label-red-lg">−250 €</text>
+  <text x="951" y="668" text-anchor="middle" class="font-sans label-muted">SL touché (−1 R)</text>
+
+  <!-- Trade 2 -->
+  <rect x="1078" y="582" width="206" height="104" rx="12" fill="#FEF2F2" stroke="#FECACA" stroke-width="1.2"/>
+  <text x="1181" y="610" text-anchor="middle" class="font-sans label-dark">Trade 2 · Perte</text>
+  <text x="1181" y="644" text-anchor="middle" class="font-sans label-red-lg">−250 €</text>
+  <text x="1181" y="668" text-anchor="middle" class="font-sans label-muted">SL touché (−1 R)</text>
+
+  <!-- Trade 3 -->
+  <rect x="1308" y="582" width="206" height="104" rx="12" fill="#EDF5F4" stroke="#B7DDD6" stroke-width="1.5"/>
+  <text x="1411" y="610" text-anchor="middle" class="font-sans label-dark">Trade 3 · Gain</text>
+  <text x="1411" y="644" text-anchor="middle" class="font-sans label-green-lg">+625 €</text>
+  <text x="1411" y="668" text-anchor="middle" class="font-sans label-green">TP touché (+2,5 R)</text>
+
+  <!-- Result Banner -->
+  <rect x="848" y="706" width="666" height="118" rx="12" fill="#16423C"/>
+  <text x="1181" y="738" text-anchor="middle" class="font-sans" font-size="13.5" font-weight="500" fill="#B7DDD6">BILAN NET APRÈS 3 TRADES (33 % DE RÉUSSITE SEULEMENT)</text>
+  <text x="1181" y="776" text-anchor="middle" class="font-sans" font-size="24" font-weight="700" fill="#FFFFFF">−250 €  −  250 €  +  625 €   =   +125 €  (+0,5 %)</text>
+  <text x="1181" y="806" text-anchor="middle" class="font-sans" font-size="13" font-weight="400" fill="#E2F2EF">Un seul trade gagnant à R:R 2,5 rembourse 2 pertes complètes et dégage un profit.</text>
+</svg>

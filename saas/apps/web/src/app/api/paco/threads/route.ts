@@ -26,12 +26,21 @@ export async function GET(req: NextRequest) {
       `;
     }
 
+    const hasGemini = Boolean(process.env.GEMINI_API_KEY?.trim());
+    const hasOpenai = Boolean(process.env.OPENAI_API_KEY?.trim());
+    const activeModelLabel =
+      hasGemini && hasOpenai
+        ? `${process.env.OPENAI_MODEL?.trim() || "gpt-5.4"} + Gemini 3.8 Vision`
+        : hasGemini
+        ? `Gemini · ${process.env.GEMINI_MODEL?.trim() || "gemini-3.8-flash"}`
+        : `OpenAI · ${process.env.OPENAI_MODEL?.trim() || "gpt-5.4"}`;
+
     return NextResponse.json(
       {
         threads,
         messages,
-        openaiConfigured: Boolean(process.env.OPENAI_API_KEY?.trim()),
-        model: process.env.OPENAI_MODEL?.trim() || "gpt-4o",
+        openaiConfigured: hasGemini || hasOpenai,
+        model: activeModelLabel,
       },
       { headers: { "Cache-Control": "no-store" } }
     );

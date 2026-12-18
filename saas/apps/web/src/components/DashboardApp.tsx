@@ -39,15 +39,21 @@ import { AnalyticsView } from "./AnalyticsView";
 import { CustomSelect } from "./CustomSelect";
 import { BrandLogo } from "./BrandLogo";
 import {
+  AlertsNavIcon,
   ChartsNavIcon,
   DashboardNavIcon,
   JournalNavIcon,
+  NewsNavIcon,
   PacoNavIcon,
   PipelineNavIcon,
+  PlaybookNavIcon,
   SettingsNavIcon,
   type NavIconProps,
 } from "./PremiumIcons";
 import { PacoView, type PacoDraftPayload } from "./PacoView";
+import { PlaybookView } from "./PlaybookView";
+import { NewsView } from "./NewsView";
+import { AlertsView, type AlertDraftPayload } from "./AlertsView";
 import { CHECKLIST_12_ITEMS, FOREX_28_PAIRS, S2_TYPES, TIMEFRAMES } from "@/lib/constants";
 import { estimateLotSize, type AccountSettings, type RiskSummary, type TradeRow } from "@/lib/risk";
 
@@ -145,7 +151,7 @@ function DemoAccount() {
   </div>;
 }
 
-type TabKey = "pilote" | "pipeline" | "charts" | "journal" | "paco" | "settings";
+type TabKey = "pilote" | "pipeline" | "charts" | "journal" | "news" | "alerts" | "paco" | "playbook" | "settings";
 
 function formatEur(val: number): string {
   return new Intl.NumberFormat("fr-FR", {
@@ -181,15 +187,39 @@ function BrandMark() {
   );
 }
 
+function ParisClock() {
+  const [clock, setClock] = useState<string>("");
+
+  useEffect(() => {
+    const update = () => {
+      setClock(
+        new Intl.DateTimeFormat("fr-FR", {
+          timeZone: "Europe/Paris",
+          hour: "2-digit",
+          minute: "2-digit",
+          second: "2-digit",
+        }).format(new Date())
+      );
+    };
+    update();
+    const id = window.setInterval(update, 1000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  return <span className="tabular-nums">{clock ? `${clock} Paris` : "Europe/Paris"}</span>;
+}
+
 export function DashboardApp({ initialData }: { initialData: DashboardData }) {
   const [data, setData] = useState<DashboardData>(initialData);
   const [tab, setTab] = useState<TabKey>("pilote");
   const [journalSubTab, setJournalSubTab] = useState<"trades" | "stats">("trades");
   const [collapsed, setCollapsed] = useState(false);
-  const [theme, setTheme] = useState<"dark" | "light">("dark");
-  const [parisClock, setParisClock] = useState<string>("");
+  const [theme, setTheme] = useState<"dark" | "light">("light");
+  const [chartsMounted, setChartsMounted] = useState(false);
+  const [pacoMounted, setPacoMounted] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
   const [pacoDraft, setPacoDraft] = useState<PacoDraftPayload | null>(null);
+  const [alertDraft, setAlertDraft] = useState<AlertDraftPayload | null>(null);
   const [showRiskTables, setShowRiskTables] = useState(false);
   const [openDetailsOppId, setOpenDetailsOppId] = useState<number | null>(null);
   const [openChartOppId, setOpenChartOppId] = useState<number | null>(
@@ -245,21 +275,12 @@ export function DashboardApp({ initialData }: { initialData: DashboardData }) {
   useEffect(() => {
     const attr = document.documentElement.getAttribute("data-theme");
     if (attr === "light" || attr === "dark") setTheme(attr);
-
-    const updateClock = () => {
-      setParisClock(
-        new Intl.DateTimeFormat("fr-FR", {
-          timeZone: "Europe/Paris",
-          hour: "2-digit",
-          minute: "2-digit",
-          second: "2-digit",
-        }).format(new Date())
-      );
-    };
-    updateClock();
-    const timer = setInterval(updateClock, 1000);
-    return () => clearInterval(timer);
   }, []);
+
+  useEffect(() => {
+    if (tab === "charts" && !chartsMounted) setChartsMounted(true);
+    if (tab === "paco" && !pacoMounted) setPacoMounted(true);
+  }, [tab, chartsMounted, pacoMounted]);
 
   const applyTheme = (next: "dark" | "light") => {
     setTheme(next);
@@ -834,7 +855,10 @@ export function DashboardApp({ initialData }: { initialData: DashboardData }) {
     { key: "pipeline", label: "Pipeline", icon: PipelineNavIcon, badge: String(activeOppCount), badgeTone: "green" },
     { key: "charts", label: "Graphiques", icon: ChartsNavIcon },
     { key: "journal", label: "Journal", icon: JournalNavIcon, badge: String(data.trades.length), badgeTone: "neutral" },
+    { key: "news", label: "Annonces", icon: NewsNavIcon },
+    { key: "alerts", label: "Alertes", icon: AlertsNavIcon },
     { key: "paco", label: "Paco", icon: PacoNavIcon, badge: "LIVE", badgeTone: "green" },
+    { key: "playbook", label: "Méthode", icon: PlaybookNavIcon },
     { key: "settings", label: "Paramètres", icon: SettingsNavIcon },
   ];
 
@@ -855,9 +879,21 @@ export function DashboardApp({ initialData }: { initialData: DashboardData }) {
       title: "Journal & Statistiques",
       subtitle: "Suivi des positions, checklist 12 points et récolte de données automatique",
     },
+    news: {
+      title: "Annonces & Actualités",
+      subtitle: "Calendrier économique Forex H24 (NFP, CPI, FOMC, taux) et actualités géopolitiques",
+    },
+    alerts: {
+      title: "Alertes de prix H24",
+      subtitle: "Conditions de prix, Break-Even et suivi SL/TP surveillés en direct par le Worker MT5",
+    },
     paco: {
       title: "Paco",
       subtitle: "Copilote IA Double Structure · Analyse de graphiques et mémoire stratégique évolutive",
+    },
+    playbook: {
+      title: "Méthode Double Structure",
+      subtitle: "Référentiel visuel complet : 3 pivots Dow, 2 Fondations, Entrées vs Pièges, Trade & Money Management",
     },
     settings: {
       title: "Paramètres",
@@ -916,12 +952,12 @@ export function DashboardApp({ initialData }: { initialData: DashboardData }) {
         <nav aria-label="Navigation principale" className="flex-1 overflow-y-auto px-3 pt-4 pb-4 space-y-4">
           <div className="space-y-1">
             {!isCollapsed && (
-              <p className="px-3 pb-1 text-[10px] font-medium uppercase tracking-[0.12em] text-[var(--text-muted)]">
-                Trading
+              <p className="px-3 pb-1 text-[12px] font-medium text-[var(--text-muted)]">
+                Espace de trading
               </p>
             )}
             <ul className="space-y-1">
-              {navItems.slice(0, 4).map((item) => {
+              {navItems.slice(0, 6).map((item) => {
                 const Icon = item.icon;
                 const isActive = tab === item.key;
                 return (
@@ -930,16 +966,16 @@ export function DashboardApp({ initialData }: { initialData: DashboardData }) {
                       type="button"
                       onClick={() => setTab(item.key)}
                       title={item.label}
-                      className={`flex w-full items-center rounded-[10px] text-[13.5px] leading-[20px] transition-colors cursor-pointer border ${
+                      className={`flex w-full items-center rounded-[12px] text-[13.5px] leading-[20px] transition-colors cursor-pointer ${
                         isCollapsed ? "h-10 justify-center px-0" : "h-10 justify-between px-3"
                       } ${
                         isActive
-                          ? "bg-[var(--surface-selected)] border-[var(--border-control)] font-medium text-[var(--foreground)]"
-                          : "border-transparent font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)]"
+                          ? "bg-[var(--surface-inset)] font-semibold text-[var(--foreground)]"
+                          : "font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)]"
                       }`}
                     >
-                      <span className="flex min-w-0 items-center gap-2.5">
-                        <Icon active={isActive} className={`size-[18px] shrink-0 ${isActive ? "text-[var(--foreground)]" : "text-[var(--text-muted)]"}`} />
+                      <span className="flex min-w-0 items-center gap-3">
+                        <Icon active={isActive} />
                         {!isCollapsed && <span className="truncate">{item.label}</span>}
                       </span>
                       {!isCollapsed && item.badge !== undefined && (
@@ -962,8 +998,8 @@ export function DashboardApp({ initialData }: { initialData: DashboardData }) {
 
           <div className="space-y-1">
             {!isCollapsed && (
-              <p className="px-3 pb-1 text-[10px] font-medium uppercase tracking-[0.12em] text-[var(--text-muted)]">
-                Intelligence
+              <p className="px-3 pb-1 text-[12px] font-medium text-[var(--text-muted)]">
+                Copilote IA
               </p>
             )}
             <ul className="space-y-1">
@@ -976,16 +1012,16 @@ export function DashboardApp({ initialData }: { initialData: DashboardData }) {
                       type="button"
                       onClick={() => setTab(item.key)}
                       title={item.label}
-                      className={`flex w-full items-center rounded-[10px] text-[13.5px] leading-[20px] transition-colors cursor-pointer border ${
+                      className={`flex w-full items-center rounded-[12px] text-[13.5px] leading-[20px] transition-colors cursor-pointer ${
                         isCollapsed ? "h-10 justify-center px-0" : "h-10 justify-between px-3"
                       } ${
                         isActive
-                          ? "bg-[var(--surface-selected)] border-[var(--border-control)] font-medium text-[var(--foreground)]"
-                          : "border-transparent font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)]"
+                          ? "bg-[var(--surface-inset)] font-semibold text-[var(--foreground)]"
+                          : "font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)]"
                       }`}
                     >
-                      <span className="flex min-w-0 items-center gap-2.5">
-                        <Icon active={isActive} className={`size-[18px] shrink-0 ${isActive ? "text-[var(--foreground)]" : "text-[var(--text-muted)]"}`} />
+                      <span className="flex min-w-0 items-center gap-3">
+                        <Icon active={isActive} />
                         {!isCollapsed && <span className="truncate">{item.label}</span>}
                       </span>
                       {!isCollapsed && item.badge && (
@@ -1002,12 +1038,12 @@ export function DashboardApp({ initialData }: { initialData: DashboardData }) {
 
           <div className="space-y-1">
             {!isCollapsed && (
-              <p className="px-3 pb-1 text-[10px] font-medium uppercase tracking-[0.12em] text-[var(--text-muted)]">
-                Compte
+              <p className="px-3 pb-1 text-[12px] font-medium text-[var(--text-muted)]">
+                Gestion &amp; méthode
               </p>
             )}
             <ul className="space-y-1">
-              {navItems.filter((i) => i.key === "settings").map((item) => {
+              {navItems.filter((i) => i.key === "playbook" || i.key === "settings").map((item) => {
                 const Icon = item.icon;
                 const isActive = tab === item.key;
                 return (
@@ -1016,16 +1052,16 @@ export function DashboardApp({ initialData }: { initialData: DashboardData }) {
                       type="button"
                       onClick={() => setTab(item.key)}
                       title={item.label}
-                      className={`flex w-full items-center rounded-[10px] text-[13.5px] leading-[20px] transition-colors cursor-pointer border ${
+                      className={`flex w-full items-center rounded-[12px] text-[13.5px] leading-[20px] transition-colors cursor-pointer ${
                         isCollapsed ? "h-10 justify-center px-0" : "h-10 justify-between px-3"
                       } ${
                         isActive
-                          ? "bg-[var(--surface-selected)] border-[var(--border-control)] font-medium text-[var(--foreground)]"
-                          : "border-transparent font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)]"
+                          ? "bg-[var(--surface-inset)] font-semibold text-[var(--foreground)]"
+                          : "font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)]"
                       }`}
                     >
-                      <span className="flex min-w-0 items-center gap-2.5">
-                        <Icon active={isActive} className={`size-[18px] shrink-0 ${isActive ? "text-[var(--foreground)]" : "text-[var(--text-muted)]"}`} />
+                      <span className="flex min-w-0 items-center gap-3">
+                        <Icon active={isActive} />
                         {!isCollapsed && <span className="truncate">{item.label}</span>}
                       </span>
                     </button>
@@ -1092,12 +1128,12 @@ export function DashboardApp({ initialData }: { initialData: DashboardData }) {
               className="lg:hidden inline-flex h-8 items-center gap-2 rounded-lg pr-1 text-left transition-colors hover:bg-[var(--surface-hover)] cursor-pointer shrink-0"
             >
               <BrandMark />
-              <span className="hidden sm:inline text-[14px] font-semibold tracking-[-0.025em] text-[var(--foreground)]">
+              <span className="text-[14px] font-semibold tracking-[-0.02em] text-[var(--foreground)]">
                 Double Structure
               </span>
             </button>
 
-            <span className="lg:hidden inline-flex items-center gap-1 h-8 px-2.5 rounded-lg border border-[var(--border)] bg-[var(--sidebar)] text-[11.5px] text-[var(--text-secondary)] shrink-0">
+            <span className="hidden sm:inline-flex lg:hidden items-center gap-1 h-8 px-2.5 rounded-lg border border-[var(--border)] bg-[var(--surface-inset)] text-[11.5px] text-[var(--text-secondary)] shrink-0">
               <span className="text-[var(--text-muted)]">Palier</span>
               <span className="font-mono font-medium text-[var(--foreground)]">{risk.currentRiskPct}%</span>
               <span className="text-[var(--text-muted)]">·</span>
@@ -1146,7 +1182,7 @@ export function DashboardApp({ initialData }: { initialData: DashboardData }) {
                   !settings.paused_until_sunday ? "Alertes en pause jusqu'à dimanche." : "Suivi réactivé."
                 )
               }
-              className={`inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg border text-[12px] font-medium transition cursor-pointer ${
+              className={`hidden sm:inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg border text-[12px] font-medium transition cursor-pointer ${
                 settings.paused_until_sunday
                   ? "bg-[var(--warning-bg)] border-[var(--warning-border)] text-[var(--warning)]"
                   : "btn-surface"
@@ -1166,24 +1202,13 @@ export function DashboardApp({ initialData }: { initialData: DashboardData }) {
             </button>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={() => sendAlertEmail("sunday_briefing")}
-              disabled={busy === "mail-briefing"}
-              title="Envoyer le briefing email"
-              aria-label="Envoyer le briefing email"
-              className="lg:hidden inline-flex size-8 items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--surface)] text-[var(--foreground)] hover:bg-[var(--surface-hover)] disabled:opacity-50 cursor-pointer"
-            >
-              <Mail className="size-4" />
-            </button>
-
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             <button
               type="button"
               onClick={refresh}
               disabled={busy === "refresh"}
               title="Actualiser"
-              className="inline-flex size-8 items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--surface)] text-[var(--foreground)] hover:bg-[var(--surface-hover)] cursor-pointer"
+              className="hidden sm:inline-flex size-8 items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--surface)] text-[var(--foreground)] hover:bg-[var(--surface-hover)] cursor-pointer"
             >
               <RefreshCw className={`size-4 ${busy === "refresh" ? "animate-spin" : ""}`} />
             </button>
@@ -1321,10 +1346,21 @@ export function DashboardApp({ initialData }: { initialData: DashboardData }) {
               </span>
             </button>
 
+            {/* Compact single-button theme toggle on mobile, full pill on sm+ */}
+            <button
+              type="button"
+              onClick={() => applyTheme(theme === "dark" ? "light" : "dark")}
+              aria-label={theme === "dark" ? "Passer en mode clair" : "Passer en mode sombre"}
+              title={theme === "dark" ? "Mode clair" : "Mode sombre"}
+              className="sm:hidden inline-flex size-8 items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--surface)] text-[var(--foreground)] hover:bg-[var(--surface-hover)] cursor-pointer"
+            >
+              {theme === "dark" ? <Sun className="size-4" /> : <Moon className="size-4" />}
+            </button>
+
             <div
               role="group"
               aria-label="Thème d'affichage"
-              className="inline-flex items-center rounded-full border border-[var(--border)] bg-[var(--surface-inset)] p-0.5"
+              className="hidden sm:inline-flex items-center rounded-full border border-[var(--border)] bg-[var(--surface-inset)] p-0.5"
             >
               <button
                 type="button"
@@ -1352,6 +1388,20 @@ export function DashboardApp({ initialData }: { initialData: DashboardData }) {
 
             <button
               type="button"
+              onClick={() => setTab("settings")}
+              title="Paramètres"
+              aria-label="Paramètres"
+              className={`lg:hidden inline-flex size-8 items-center justify-center rounded-lg border cursor-pointer transition ${
+                tab === "settings"
+                  ? "border-[var(--brand-primary)] bg-[var(--brand-soft)] text-[var(--brand-text)]"
+                  : "border-[var(--border)] bg-[var(--surface)] text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)]"
+              }`}
+            >
+              <SettingsNavIcon active={tab === "settings"} className="size-4" />
+            </button>
+
+            <button
+              type="button"
               onClick={() => void handleLogout()}
               disabled={busy === "logout"}
               title="Se déconnecter"
@@ -1363,7 +1413,7 @@ export function DashboardApp({ initialData }: { initialData: DashboardData }) {
           </div>
         </header>
 
-        <main className="flex-1 w-full max-w-[1260px] mx-auto px-4 sm:px-7 py-6 pb-24 lg:pb-14 space-y-6">
+        <main className="flex-1 w-full max-w-[1440px] mx-auto px-4 sm:px-8 py-6 pb-24 lg:pb-14 space-y-6">
           <header className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-3">
             <div>
               <h1 className="text-[var(--foreground)]">{tabMeta[tab].title}</h1>
@@ -1858,9 +1908,9 @@ export function DashboardApp({ initialData }: { initialData: DashboardData }) {
             </div>
           )}
 
-          {/* ==================== 2b. GRAPHIQUES TEMPS RÉEL ==================== */}
-          {tab === "charts" && (
-            <div className="space-y-4">
+          {/* ==================== 2b. GRAPHIQUES TEMPS RÉEL (monté à la 1re visite, conservé en mémoire) ==================== */}
+          {chartsMounted && (
+            <div className={tab === "charts" ? "space-y-4" : "hidden"}>
               {/* Barre de sélection Paire + UT + Actions */}
               <div className="ac-card p-4 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-3">
@@ -2728,12 +2778,64 @@ export function DashboardApp({ initialData }: { initialData: DashboardData }) {
             <AnalyticsView trades={data.trades} risk={risk} />
           )}
 
-          {/* ==================== 4. PACO (IA INTERNE) ==================== */}
-          {tab === "paco" && (
-            <PacoView
-              draft={pacoDraft}
-              onDraftConsumed={() => setPacoDraft(null)}
+          {/* ==================== 3b. ANNONCES & ACTUALITÉS ==================== */}
+          {tab === "news" && (
+            <NewsView
+              activePairs={Array.from(
+                new Set([
+                  ...data.opportunities
+                    .filter((o) => o.phase === "Surveillance" || o.phase === "Construction" || o.phase === "En cours")
+                    .map((o) => o.pair),
+                  ...data.trades.filter((t) => t.status === "En cours").map((t) => t.pair),
+                ])
+              )}
+              onAskPaco={(question, contextLabel) => askPaco({ message: question, contextLabel })}
+            />
+          )}
+
+          {/* ==================== 3c. ALERTES PRIX H24 ==================== */}
+          {tab === "alerts" && (
+            <AlertsView
+              opportunities={data.opportunities}
+              openTrades={data.trades.filter((t) => t.status === "En cours")}
+              mt5Accounts={mt5Accounts.map((a) => ({
+                id: a.id,
+                label: a.label,
+                login: a.login,
+                server: a.server,
+                is_demo: a.account_mode === "demo",
+              }))}
+              currentRiskAmount={risk.currentRiskAmount}
+              draft={alertDraft}
+              onDraftConsumed={() => setAlertDraft(null)}
+              onOpenChart={(pair, tf) => {
+                setChartPair(pair);
+                setChartTf(tf);
+                setTab("charts");
+              }}
               onNotify={notify}
+            />
+          )}
+
+          {/* ==================== 4. PACO (IA INTERNE — conservé en mémoire) ==================== */}
+          {pacoMounted && (
+            <div className={tab === "paco" ? "" : "hidden"}>
+              <PacoView
+                draft={pacoDraft}
+                onDraftConsumed={() => setPacoDraft(null)}
+                onNotify={notify}
+                onOpportunitySaved={() => void refresh()}
+              />
+            </div>
+          )}
+
+          {/* ==================== 4b. MÉTHODE (PLAYBOOK VISUEL) ==================== */}
+          {tab === "playbook" && (
+            <PlaybookView
+              onZoom={(img) => setLightboxImg(img)}
+              onAskPaco={(question, contextLabel) =>
+                askPaco({ message: question, contextLabel })
+              }
             />
           )}
 
@@ -2909,7 +3011,7 @@ export function DashboardApp({ initialData }: { initialData: DashboardData }) {
               </span>
             </span>
             <span className="text-[var(--border-control)]">|</span>
-            <span className="tabular-nums">{parisClock ? `${parisClock} Paris` : "Europe/Paris"}</span>
+            <ParisClock />
             <span className="text-[var(--border-control)]">|</span>
             <span className="truncate">
               Palier <strong className="text-[var(--foreground)]">{risk.currentRiskPct}%</strong> ({formatEur(risk.currentRiskAmount)})
@@ -2935,30 +3037,31 @@ export function DashboardApp({ initialData }: { initialData: DashboardData }) {
 
       <nav
         aria-label="Navigation principale mobile"
-        className="fixed inset-x-0 bottom-0 z-30 border-t border-[var(--border)] bg-[var(--sidebar)] px-2 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] lg:hidden"
+        className="fixed inset-x-0 bottom-0 z-30 border-t border-[var(--border)] bg-[var(--topbar)] px-2 pt-1.5 pb-[max(0.5rem,env(safe-area-inset-bottom))] lg:hidden"
       >
-        <ul className="mx-auto flex max-w-lg items-center justify-around gap-1">
-          {navItems.map((item) => {
+        <ul className="mx-auto grid max-w-md grid-cols-5 items-center gap-1">
+          {navItems
+            .filter((i) => ["pilote", "pipeline", "charts", "journal", "paco"].includes(i.key))
+            .map((item) => {
             const Icon = item.icon;
             const isActive = tab === item.key;
+            const showDot = item.key === "pipeline" && activeOppCount > 0;
             return (
-              <li key={item.key} className="min-w-0 flex-1">
+              <li key={item.key} className="min-w-0">
                 <button
                   type="button"
                   aria-current={isActive ? "page" : undefined}
                   onClick={() => setTab(item.key)}
-                  className={`relative flex min-h-14 w-full flex-col items-center justify-center gap-1 rounded-xl px-1 text-[11px] font-medium transition-colors ${
+                  className={`relative flex min-h-12 w-full flex-col items-center justify-center gap-1 rounded-xl px-1 text-[10.5px] font-medium transition-colors cursor-pointer ${
                     isActive
-                      ? "bg-[var(--surface-selected)] text-[var(--foreground)]"
-                      : "text-[var(--text-secondary)] hover:bg-[var(--surface-hover)]"
+                      ? "bg-[var(--surface-selected)] text-[var(--brand-text)]"
+                      : "text-[var(--text-muted)] hover:text-[var(--foreground)]"
                   }`}
                 >
                   <span className="relative">
-                    <Icon active={isActive} className="size-5" />
-                    {item.badge !== undefined && (
-                      <span className="absolute -right-3 -top-2 min-w-4 rounded-full bg-[var(--brand-soft)] px-1 text-center text-[10px] leading-4 text-[var(--brand-text)]">
-                        {item.badge}
-                      </span>
+                    <Icon active={isActive} className="size-[19px]" />
+                    {showDot && (
+                      <span className="absolute -right-1 -top-0.5 size-2 rounded-full bg-[var(--brand-primary)]" />
                     )}
                   </span>
                   <span className="truncate">{item.label}</span>
@@ -3189,7 +3292,7 @@ export function DashboardApp({ initialData }: { initialData: DashboardData }) {
           onClick={() => setLightboxImg(null)}
         >
           <div
-            className="max-w-5xl w-full bg-[var(--surface)] rounded-[16px] overflow-hidden border border-[var(--border)] shadow-lg"
+            className="max-w-6xl w-full bg-[var(--surface)] rounded-[16px] overflow-hidden border border-[var(--border)] shadow-lg"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between px-4 py-3 border-b border-[var(--border)]">
@@ -3202,9 +3305,9 @@ export function DashboardApp({ initialData }: { initialData: DashboardData }) {
                 <X className="size-4" />
               </button>
             </div>
-            <div className="p-3 bg-[var(--background)]">
+            <div className="p-4 bg-[#F8FAFC] dark:bg-[#111216] flex items-center justify-center">
               {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src={lightboxImg.src} alt={lightboxImg.title} className="w-full max-h-[78vh] object-contain rounded-lg" />
+              <img src={lightboxImg.src} alt={lightboxImg.title} className="w-full max-h-[84vh] object-contain rounded-lg" />
             </div>
           </div>
         </div>

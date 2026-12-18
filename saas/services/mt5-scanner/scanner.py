@@ -187,10 +187,7 @@ def analyze_dataframe(pair: str, tf_name: str, df: pd.DataFrame, swap_long: floa
     if not bars_per_day:
         return None
 
-    # Keep several days for Structure 2 and roughly ten trading days for Structure 1.
-    s2_len = 3 * bars_per_day
-    s1_len = 10 * bars_per_day
-    if len(df) < s2_len + s1_len + 100:
+    if len(df) < bars_per_day + 10 * bars_per_day + 100:
         return None
 
     df = df.copy().reset_index(drop=True)
@@ -202,116 +199,186 @@ def analyze_dataframe(pair: str, tf_name: str, df: pd.DataFrame, swap_long: floa
     ], axis=1).max(axis=1)
     df["atr14"] = tr.rolling(14).mean()
 
-    s1_start = len(df) - s2_len - s1_len
-    s1 = df.iloc[s1_start:len(df) - s2_len]
-    s2 = df.iloc[-s2_len:]
-    s1_high = float(s1["high"].max())
-    s1_low = float(s1["low"].min())
-    s2_high = float(s2["high"].max())
-    s2_low = float(s2["low"].min())
-    s1_range = s1_high - s1_low
-    s2_range = s2_high - s2_low
-    if min(s1_range, s2_range) <= 0:
-        return None
-    compression = s2_range / s1_range
-    if not 0.14 <= compression <= 0.60:
-        return None
-
-    # Require a Dow sequence of at least three confirmed swing highs and lows.
-    width = 3
-    pivot_highs = []
-    pivot_lows = []
-    highs = s1["high"].to_numpy()
-    lows = s1["low"].to_numpy()
-    for i in range(width, len(s1) - width):
-        if all(highs[i] > highs[i - n] for n in range(1, width + 1)) and all(highs[i] >= highs[i + n] for n in range(1, width + 1)):
-            pivot_highs.append(float(highs[i]))
-        if all(lows[i] < lows[i - n] for n in range(1, width + 1)) and all(lows[i] <= lows[i + n] for n in range(1, width + 1)):
-            pivot_lows.append(float(lows[i]))
-    if len(pivot_highs) < 3 or len(pivot_lows) < 3:
-        return None
-    last_highs = pivot_highs[-3:]
-    last_lows = pivot_lows[-3:]
-    downtrend = all(a > b for a, b in zip(last_highs, last_highs[1:])) and all(a > b for a, b in zip(last_lows, last_lows[1:]))
-    uptrend = all(a < b for a, b in zip(last_highs, last_highs[1:])) and all(a < b for a, b in zip(last_lows, last_lows[1:]))
-    if not downtrend and not uptrend:
-        return None
-
     last = df.iloc[-1]
-    close_price = float(last["close"])
     ema_now = float(last["ema100"])
     atr_now = float(last["atr14"])
-    if not np.isfinite(atr_now) or atr_now <= 0 or not s2_low <= ema_now <= s2_high:
-        return None
-    ema_s2_start = float(df.iloc[-s2_len]["ema100"])
-    # EMA must flatten within Structure 2 rather than trend sharply through it.
-    if abs(ema_now - ema_s2_start) / atr_now > 0.8:
-        return None
-
-    # Require repeated tests of both boundaries; highs/lows include candle bodies and wicks.
-    tolerance = max(s2_range * 0.08, atr_now * 0.10)
-    high_touches = int((s2["high"] >= s2_high - tolerance).sum())
-    low_touches = int((s2["low"] <= s2_low + tolerance).sum())
-    if high_touches < 2 or low_touches < 2:
+    if not np.isfinite(atr_now) or atr_now <= 0:
         return None
 
     is_jpy = "JPY" in pair
     digits = 3 if is_jpy else 5
     pip_size = 0.01 if is_jpy else 0.0001
     margin = max(pip_size, atr_now * 0.05)
-    if downtrend:
-        direction = "Achat"
-        entry = round(s2_high + margin, digits)
-        sl = round(min(s2_low, ema_now) - margin, digits)
-        tp = round(s1_high, digits)
-        swap_val = swap_long
-        trigger = f"Attendre une clôture franche au-dessus de {entry} et de l'EMA 100, sans doji ni réintégration; confirmer la cassure de ligne de tendance manuellement."
-        structure_1 = f"Pivots Dow baissiers confirmés ({round(s1_low, digits)} – {round(s1_high, digits)})"
-    else:
-        direction = "Vente"
-        entry = round(s2_low - margin, digits)
-        sl = round(max(s2_high, ema_now) + margin, digits)
-        tp = round(s1_low, digits)
-        swap_val = swap_short
-        trigger = f"Attendre une clôture franche sous {entry} et sous l'EMA 100, sans doji ni réintégration; confirmer la cassure de ligne de tendance manuellement."
-        structure_1 = f"Pivots Dow haussiers confirmés ({round(s1_low, digits)} – {round(s1_high, digits)})"
 
-    risk_distance = entry - sl if direction == "Achat" else sl - entry
-    reward_distance = tp - entry if direction == "Achat" else entry - tp
-    if risk_distance <= 0 or reward_distance <= 0:
-        return None
-    rr = round(reward_distance / risk_distance, 2)
-    if rr < 2.5:
-        return None
+    # Evaluate S2 windows from multi-week swing consolidations (15d, 10d, 6d) down to short/early (3d, 2d, 1d)
+    # Prioritize mature "Surveillance" setups over early "Construction" setups.
+    best_candidate = None
+    best_rank = (-1, -1, -1.0)  # (phase_rank, pivot_tier, rr)
 
-    swap_status = "Positif" if swap_val > 0 else ("Négatif" if swap_val < 0 else "Neutre")
-    candles = [{
-        "time": int(row["time"]), "open": float(row["open"]), "high": float(row["high"]),
-        "low": float(row["low"]), "close": float(row["close"]),
-    } for _, row in df.iloc[-160:].iterrows()]
-    return {
-        "pair": pair,
-        "phase": "Construction",
-        "direction": direction,
-        "timeframe": tf_name,
-        "foundation": "À confirmer manuellement",
-        "structure_1": structure_1,
-        "structure_2": f"Consolidation {s2_len // bars_per_day} jours ({round(s2_low, digits)} – {round(s2_high, digits)})",
-        "s2_type": "Consolidation",
-        "psych_zone": f"Bande corps + mèches : {round(s2_low, digits)} – {round(s2_high, digits)}",
-        "trigger_condition": trigger,
-        "entry_price": entry,
-        "stop_loss": sl,
-        "take_profit": tp,
-        "estimated_rr": rr,
-        "ema_100": round(ema_now, digits),
-        "ema_note": f"{tf_name} : {round(ema_now, digits)} (EMA aplatie dans Structure 2)",
-        "management_zones": f"Milieu S1 : {round((entry + tp) / 2, digits)}",
-        "swap_status": swap_status,
-        "news_warning": "Calendrier économique non intégré : vérifier NFP, CPI, PPI, banques centrales et chômage avant toute décision.",
-        "comment": "Pré-analyse MT5 à vérifier visuellement. La fondation et la cassure de trendline restent à confirmer par le trader.",
-        "candles_json": candles,
-    }
+    for s2_days in (15, 10, 6, 3, 2, 1):
+        s2_len = s2_days * bars_per_day
+        s1_days = min(max(10, s2_days * 2), 32)
+        s1_len = s1_days * bars_per_day
+        if len(df) < s2_len + s1_len + 100:
+            continue
+
+        s1_start = len(df) - s2_len - s1_len
+        s1 = df.iloc[s1_start:len(df) - s2_len]
+        s2 = df.iloc[-s2_len:]
+        s1_high = float(s1["high"].max())
+        s1_low = float(s1["low"].min())
+        s2_high = float(s2["high"].max())
+        s2_low = float(s2["low"].min())
+        s1_range = s1_high - s1_low
+        s2_range = s2_high - s2_low
+        if min(s1_range, s2_range) <= 0:
+            continue
+        compression = s2_range / s1_range
+        if not 0.10 <= compression <= 0.65:
+            continue
+
+        # Require a Dow sequence: prioritize 3 confirmed swing highs/lows, fallback to 2 by default.
+        width = 3
+        pivot_highs = []
+        pivot_lows = []
+        highs = s1["high"].to_numpy()
+        lows = s1["low"].to_numpy()
+        for i in range(width, len(s1) - width):
+            if all(highs[i] > highs[i - n] for n in range(1, width + 1)) and all(highs[i] >= highs[i + n] for n in range(1, width + 1)):
+                pivot_highs.append(float(highs[i]))
+            if all(lows[i] < lows[i - n] for n in range(1, width + 1)) and all(lows[i] <= lows[i + n] for n in range(1, width + 1)):
+                pivot_lows.append(float(lows[i]))
+        if len(pivot_highs) < 2 or len(pivot_lows) < 2:
+            continue
+
+        downtrend_3 = (
+            len(pivot_highs) >= 3 and len(pivot_lows) >= 3
+            and all(a > b for a, b in zip(pivot_highs[-3:], pivot_highs[-2:]))
+            and all(a > b for a, b in zip(pivot_lows[-3:], pivot_lows[-2:]))
+        )
+        uptrend_3 = (
+            len(pivot_highs) >= 3 and len(pivot_lows) >= 3
+            and all(a < b for a, b in zip(pivot_highs[-3:], pivot_highs[-2:]))
+            and all(a < b for a, b in zip(pivot_lows[-3:], pivot_lows[-2:]))
+        )
+        downtrend_2 = pivot_highs[-2] > pivot_highs[-1] and pivot_lows[-2] > pivot_lows[-1]
+        uptrend_2 = pivot_highs[-2] < pivot_highs[-1] and pivot_lows[-2] < pivot_lows[-1]
+
+        if downtrend_3:
+            downtrend, pivot_tier = True, 3
+        elif uptrend_3:
+            downtrend, pivot_tier = False, 3
+        elif downtrend_2:
+            downtrend, pivot_tier = True, 2
+        elif uptrend_2:
+            downtrend, pivot_tier = False, 2
+        else:
+            continue
+
+        # EMA 100 must be inside or touching Structure 2 range
+        if not (s2_low - atr_now * 0.25) <= ema_now <= (s2_high + atr_now * 0.25):
+            continue
+        ema_s2_start = float(df.iloc[-s2_len]["ema100"])
+        ema_slope = abs(ema_now - ema_s2_start) / atr_now
+        if ema_slope > 2.2:
+            continue
+
+        tolerance = max(s2_range * 0.08, atr_now * 0.12)
+        high_touches = int((s2["high"] >= s2_high - tolerance).sum())
+        low_touches = int((s2["low"] <= s2_low + tolerance).sum())
+        if high_touches < 1 or low_touches < 1:
+            continue
+
+        is_mature = (
+            s2_days >= 2
+            and 0.14 <= compression <= 0.60
+            and s2_low <= ema_now <= s2_high
+            and ema_slope <= 1.1
+            and high_touches >= 2
+            and low_touches >= 2
+        )
+        phase = "Surveillance" if is_mature else "Construction"
+        phase_rank = 2 if is_mature else 1
+
+        pivot_tag = "3 pivots · prioritaire" if pivot_tier == 3 else "2 pivots · par défaut (à confirmer à l'œil)"
+        if downtrend:
+            direction = "Achat"
+            entry = round(s2_high + margin, digits)
+            sl = round(min(s2_low, ema_now) - margin, digits)
+            tp = round(s1_high, digits)
+            swap_val = swap_long
+            trigger = (
+                f"Attendre une clôture franche au-dessus de {entry} et de l'EMA 100, sans doji ni réintégration; confirmer la cassure de ligne de tendance manuellement."
+                if is_mature
+                else f"Structure 2 en formation ({s2_days}j) — à surveiller : attendre l'aplatissement complet de l'EMA 100 puis une clôture franche au-dessus de {entry}."
+            )
+            structure_1 = f"Pivots Dow baissiers ({pivot_tag} · {round(s1_low, digits)} – {round(s1_high, digits)})"
+        else:
+            direction = "Vente"
+            entry = round(s2_low - margin, digits)
+            sl = round(max(s2_high, ema_now) + margin, digits)
+            tp = round(s1_low, digits)
+            swap_val = swap_short
+            trigger = (
+                f"Attendre une clôture franche sous {entry} et sous l'EMA 100, sans doji ni réintégration; confirmer la cassure de ligne de tendance manuellement."
+                if is_mature
+                else f"Structure 2 en formation ({s2_days}j) — à surveiller : attendre l'aplatissement complet de l'EMA 100 puis une clôture franche sous {entry}."
+            )
+            structure_1 = f"Pivots Dow haussiers ({pivot_tag} · {round(s1_low, digits)} – {round(s1_high, digits)})"
+
+        risk_distance = entry - sl if direction == "Achat" else sl - entry
+        reward_distance = tp - entry if direction == "Achat" else entry - tp
+        if risk_distance <= 0 or reward_distance <= 0:
+            continue
+        rr = round(reward_distance / risk_distance, 2)
+        if rr < 2.5:
+            continue
+
+        rank = (phase_rank, pivot_tier, rr)
+        if rank > best_rank:
+            best_rank = rank
+            swap_status = "Positif" if swap_val > 0 else ("Négatif" if swap_val < 0 else "Neutre")
+            candles = [{
+                "time": int(row["time"]), "open": float(row["open"]), "high": float(row["high"]),
+                "low": float(row["low"]), "close": float(row["close"]),
+            } for _, row in df.iloc[-160:].iterrows()]
+            best_candidate = {
+                "pair": pair,
+                "phase": phase,
+                "direction": direction,
+                "timeframe": tf_name,
+                "foundation": "À confirmer manuellement",
+                "structure_1": structure_1,
+                "structure_2": (
+                    f"Consolidation {s2_days} jours ({round(s2_low, digits)} – {round(s2_high, digits)})"
+                    if is_mature
+                    else f"En formation · {s2_days} jour(s) ({round(s2_low, digits)} – {round(s2_high, digits)})"
+                ),
+                "s2_type": "Consolidation",
+                "psych_zone": f"Bande corps + mèches : {round(s2_low, digits)} – {round(s2_high, digits)}",
+                "trigger_condition": trigger,
+                "entry_price": entry,
+                "stop_loss": sl,
+                "take_profit": tp,
+                "estimated_rr": rr,
+                "ema_100": round(ema_now, digits),
+                "ema_note": (
+                    f"{tf_name} : {round(ema_now, digits)} (EMA aplatie dans Structure 2)"
+                    if is_mature
+                    else f"{tf_name} : {round(ema_now, digits)} (EMA en cours d'aplatissement — à surveiller)"
+                ),
+                "management_zones": f"Milieu S1 : {round((entry + tp) / 2, digits)}",
+                "swap_status": swap_status,
+                "news_warning": "Calendrier économique non intégré : vérifier NFP, CPI, PPI, banques centrales et chômage avant toute décision.",
+                "comment": (
+                    "Setup mature détecté par MT5 : vérifier visuellement la fondation et la cassure de trendline avant toute décision."
+                    if is_mature
+                    else "Opportunité potentielle en construction détectée par MT5 : à placer sous surveillance jusqu'au développement complet de Structure 2."
+                ),
+                "candles_json": candles,
+            }
+
+    return best_candidate
 
 
 def run_scan_once(force: bool = False):
@@ -326,6 +393,9 @@ def run_scan_once(force: bool = False):
         return
 
     config = get_worker_config(force=True)
+    if not force and not is_sunday_evening and not config.get("can_take_new_trade", True):
+        print(f"[{now_paris.strftime('%H:%M')}] Envoi d'opportunités en pause ({config.get('risk_block_reason') or 'Quota/risque atteint'}) — scan ignoré.")
+        return
     scan_account_id = config.get("scan_account_id")
     if not scan_account_id:
         print("Aucun compte MT5 connecté et choisi pour les scans ; scan ignoré.")
@@ -349,16 +419,22 @@ def run_scan_once(force: bool = False):
                 mt5.symbol_select(symbol, True)
             symbols_scanned += 1
 
-            # Priorité M30, H1, H2 puis H4
+            # Priorité M30, H1, H2 puis H4 (3 pivots prioritaire sur 2 pivots par défaut)
+            best_for_pair = None
             for tf_name in ["M30", "H1", "H2", "H4"]:
-                rates = mt5.copy_rates_from_pos(symbol, TF_MAP[tf_name], 0, 800)
+                rates = mt5.copy_rates_from_pos(symbol, TF_MAP[tf_name], 0, 1500)
                 if rates is None or len(rates) < 140:
                     continue
                 df = pd.DataFrame(rates)
                 res = analyze_dataframe(pair, tf_name, df, info.swap_long, info.swap_short)
                 if res is not None:
-                    detected.append(res)
-                    break  # Garde l'UT prioritaire la plus lisible pour cette paire
+                    if "3 pivots" in res["structure_1"]:
+                        best_for_pair = res
+                        break  # 3 pivots sur l'UT la plus prioritaire : on garde immédiatement
+                    if best_for_pair is None:
+                        best_for_pair = res  # Garde le 2 pivots par défaut si aucun 3 pivots n'est trouvé
+            if best_for_pair is not None:
+                detected.append(best_for_pair)
     finally:
         mt5.shutdown()
 
@@ -695,19 +771,130 @@ def sync_closed_mt5_positions():
             mt5.shutdown()
 
 
+def process_price_alerts():
+    """Vérifie les alertes de prix programmées par le trader sur les cotations live MT5.
+    Envoie uniquement une notification (email + dashboard) — n'ouvre jamais d'ordre."""
+    try:
+        resp = requests.get(
+            f"{SAAS_API_URL}/api/alerts?status=active",
+            headers={"x-scanner-key": SCANNER_API_KEY},
+            timeout=15,
+        )
+        if resp.status_code != 200:
+            return
+        alerts = resp.json().get("alerts", [])
+        if not alerts:
+            return
+    except Exception:
+        return
+
+    try:
+        cfg = get_worker_config()
+        scan_acc_id = int(cfg.get("scan_account_id") or 0)
+        expected = get_mt5_account_credentials(scan_acc_id) if scan_acc_id > 0 else None
+        if not initialize_mt5(expected):
+            return
+        for alert in alerts:
+            pair = str(alert.get("pair") or "").upper()
+            cond = str(alert.get("condition_type") or "above")
+            target = float(alert.get("target_price") or 0)
+            target_high = float(alert["target_price_high"]) if alert.get("target_price_high") is not None else target
+            if not pair or target <= 0:
+                continue
+
+            auto_exec = bool(alert.get("auto_execute"))
+            wait_close = bool(alert.get("wait_candle_close", True)) if auto_exec else False
+            tf_name = str(alert.get("timeframe") or "H1").upper()
+
+            # For armed auto-execution alerts, enforce strict Double Structure trading hours (8h-21h Paris, Mon-Fri, not March)
+            if auto_exec:
+                now_paris = datetime.now(PARIS_TZ)
+                if now_paris.weekday() >= 5 or now_paris.month == 3 or not (8 <= now_paris.hour < 21):
+                    continue
+
+            symbol = resolve_symbol(pair)
+            if not symbol:
+                continue
+            mt5.symbol_select(symbol, True)
+
+            price_to_check = 0.0
+            if wait_close and tf_name in TF_MAP:
+                # Check last CLOSED candle (index 1) + anti-doji filter (body >= 22% of candle range)
+                closed_rates = mt5.copy_rates_from_pos(symbol, TF_MAP[tf_name], 1, 1)
+                if closed_rates is None or len(closed_rates) == 0:
+                    continue
+                candle = closed_rates[0]
+                c_open = float(candle["open"])
+                c_close = float(candle["close"])
+                c_high = float(candle["high"])
+                c_low = float(candle["low"])
+                c_range = c_high - c_low
+                if c_range <= 0 or (abs(c_close - c_open) / c_range) < 0.22:
+                    continue  # Reject doji / indecision candle
+                price_to_check = c_close
+            else:
+                tick = mt5.symbol_info_tick(symbol)
+                if tick is None:
+                    continue
+                bid = float(getattr(tick, "bid", 0) or 0)
+                ask = float(getattr(tick, "ask", 0) or 0)
+                price_to_check = (bid + ask) / 2.0 if bid > 0 and ask > 0 else (bid or ask)
+
+            if price_to_check <= 0:
+                continue
+
+            pip_tol = 0.03 if "JPY" in pair else 0.0003  # 3 pips tolerance for zone/BE/SL/TP touch
+            triggered = False
+            if cond == "above":
+                triggered = price_to_check >= target
+            elif cond == "below":
+                triggered = price_to_check <= target
+            elif cond == "zone":
+                low_b = min(target, target_high)
+                high_b = max(target, target_high)
+                triggered = low_b <= price_to_check <= high_b
+            elif cond in ("breakeven", "sl_watch", "tp_watch"):
+                triggered = abs(price_to_check - target) <= pip_tol
+
+            if triggered:
+                digits = 3 if "JPY" in pair else 5
+                requests.patch(
+                    f"{SAAS_API_URL}/api/alerts",
+                    json={
+                        "id": int(alert["id"]),
+                        "status": "triggered",
+                        "triggered_price": round(price_to_check, digits),
+                    },
+                    headers={"x-scanner-key": SCANNER_API_KEY},
+                    timeout=15,
+                )
+                mode_tag = " [AUTO MT5 DÉMO]" if auto_exec else ""
+                print(f"[ALERTE PRIX{mode_tag}] {pair} ({cond} {target}) déclenchée à {round(price_to_check, digits)}.")
+    except Exception:
+        pass
+    finally:
+        mt5.shutdown()
+
+
 if __name__ == "__main__":
     verify_worker_dependencies()
     print(f"Worker MT5 Double Structure démarré (intervalle : {DEFAULT_INTERVAL_HOURS}h -> {SAAS_API_URL})")
     print(f"Exécution des ordres MT5 : {'ACTIVÉE' if MT5_ORDERS_ENABLED else 'DÉSACTIVÉE (mode scan uniquement)'}")
     last_scan_ts = 0.0
     last_sync_ts = 0.0
+    last_alerts_ts = 0.0
     while True:
         try:
             process_mt5_account_checks()
             # 1) Vérifie la file d'ordres MT5 toutes les 10s (ouverture, modif SL/TP, clôture)
             process_mt5_order_queue()
 
-            # 2) Synchronise les TP/SL touchés sur MT5 toutes les 60s
+            # 2) Vérifie les alertes de prix programmées toutes les 20s (notification uniquement)
+            if time.time() - last_alerts_ts >= 20:
+                process_price_alerts()
+                last_alerts_ts = time.time()
+
+            # 3) Synchronise les TP/SL touchés sur MT5 toutes les 60s
             if time.time() - last_sync_ts >= 60:
                 sync_closed_mt5_positions()
                 last_sync_ts = time.time()

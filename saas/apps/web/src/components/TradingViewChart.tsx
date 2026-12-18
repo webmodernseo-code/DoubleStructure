@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import { ExternalLink } from "lucide-react";
 
 interface TradingViewChartProps {
@@ -31,14 +31,21 @@ function mapInterval(tf: string): string {
   }
 }
 
-export function TradingViewChart({ pair, timeframe, height = 340, theme = "dark" }: TradingViewChartProps) {
+export const TradingViewChart = memo(function TradingViewChart({
+  pair,
+  timeframe,
+  height = 340,
+  theme = "dark",
+}: TradingViewChartProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const [loading, setLoading] = useState(true);
   const symbol = `OANDA:${pair.replace("/", "").toUpperCase()}`;
   const interval = mapInterval(timeframe);
 
   useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
+    setLoading(true);
     el.innerHTML = "";
 
     const widgetContainer = document.createElement("div");
@@ -58,15 +65,15 @@ export function TradingViewChart({ pair, timeframe, height = 340, theme = "dark"
       interval,
       timezone: "Europe/Paris",
       theme,
-      backgroundColor: theme === "dark" ? "#0E0F11" : "#FFFFFF",
-      gridColor: theme === "dark" ? "rgba(255, 255, 255, 0.03)" : "rgba(0, 0, 0, 0.05)",
+      backgroundColor: theme === "dark" ? "#111216" : "#FFFFFF",
+      gridColor: theme === "dark" ? "rgba(255, 255, 255, 0.04)" : "rgba(0, 0, 0, 0.05)",
       style: "1",
       locale: "fr",
       allow_symbol_change: false,
       hide_side_toolbar: false,
       hide_top_toolbar: false,
       save_image: true,
-      calendar: true,
+      calendar: false,
       studies: [
         {
           id: "MAExp@tv-basicstudies",
@@ -76,10 +83,23 @@ export function TradingViewChart({ pair, timeframe, height = 340, theme = "dark"
       support_host: "https://www.tradingview.com",
     });
 
+    const observer = new MutationObserver(() => {
+      const iframe = el.querySelector("iframe");
+      if (iframe) {
+        iframe.addEventListener("load", () => setLoading(false), { once: true });
+        observer.disconnect();
+      }
+    });
+    observer.observe(el, { childList: true, subtree: true });
+
+    const fallbackTimer = window.setTimeout(() => setLoading(false), 3500);
+
     el.appendChild(widgetContainer);
     el.appendChild(script);
 
     return () => {
+      observer.disconnect();
+      window.clearTimeout(fallbackTimer);
       el.innerHTML = "";
     };
   }, [symbol, interval, height, theme]);
@@ -100,7 +120,15 @@ export function TradingViewChart({ pair, timeframe, height = 340, theme = "dark"
           <ExternalLink className="size-3" />
         </a>
       </div>
-      <div ref={containerRef} className="tradingview-widget-container w-full" style={{ height }} />
+      <div className="relative w-full" style={{ height }}>
+        {loading && (
+          <div className="pointer-events-none absolute inset-0 z-10 flex flex-col items-center justify-center gap-2 bg-[var(--surface)] text-[12px] text-[var(--text-muted)]">
+            <span className="size-5 rounded-full border-2 border-[var(--border-control)] border-t-[var(--brand-primary)] animate-spin" />
+            <span>Chargement du graphique {pair} ({timeframe})…</span>
+          </div>
+        )}
+        <div ref={containerRef} className="tradingview-widget-container w-full" style={{ height }} />
+      </div>
     </div>
   );
-}
+});

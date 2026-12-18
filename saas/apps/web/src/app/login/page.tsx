@@ -43,14 +43,14 @@ export default function LoginPage() {
   }
 
   return (
-    <main className="relative min-h-screen w-full overflow-hidden bg-[#080A09] text-[#F1F5F3] flex flex-col justify-between px-5 py-6 sm:px-10 sm:py-8">
-      {/* Atmospheric Jade-Obsidian spotlights crafted for AutoCall green */}
+    <main className="relative min-h-screen w-full overflow-hidden bg-[#0A0E0D] text-[#F5F5F5] flex flex-col justify-between px-5 py-6 sm:px-10 sm:py-8">
+      {/* Atmospheric Deep-Pine spotlights (divinexpress.fr #16423C / #2B6B61 / #0D2723) */}
       <div
         aria-hidden="true"
         className="pointer-events-none absolute inset-0"
         style={{
           background:
-            "radial-gradient(ellipse 62% 46% at 12% 0%, rgba(0, 127, 95, 0.28), transparent 72%), radial-gradient(ellipse 40% 34% at 50% 0%, rgba(0, 168, 126, 0.10), transparent 70%), radial-gradient(ellipse 50% 40% at 88% 100%, rgba(0, 95, 71, 0.12), transparent 70%)",
+            "radial-gradient(ellipse 62% 46% at 12% 0%, rgba(43, 107, 97, 0.30), transparent 72%), radial-gradient(ellipse 40% 34% at 50% 0%, rgba(61, 131, 120, 0.12), transparent 70%), radial-gradient(ellipse 50% 40% at 88% 100%, rgba(22, 66, 60, 0.22), transparent 70%)",
         }}
       />
 
@@ -112,7 +112,7 @@ export default function LoginPage() {
           <button
             type="submit"
             disabled={busy}
-            className="w-full h-11 rounded-[11px] border border-[#009973]/30 bg-gradient-to-b from-[#007F5F] to-[#005740] text-[14px] font-semibold text-white shadow-[0_8px_24px_-6px_rgba(0,127,95,0.55),inset_0_1px_0_rgba(255,255,255,0.22)] hover:from-[#008F6B] hover:to-[#00664C] active:scale-[0.99] transition disabled:opacity-60 cursor-pointer"
+            className="w-full h-11 rounded-[10px] border border-[#3D8378]/50 bg-gradient-to-br from-[#2B6B61] to-[#16423C] text-[14px] font-medium text-white shadow-[0_10px_25px_-5px_rgba(22,66,60,0.55),inset_0_1px_0_rgba(255,255,255,0.18)] hover:from-[#3D8378] hover:to-[#2B6B61] active:scale-[0.99] transition disabled:opacity-60 cursor-pointer"
           >
             {busy ? "Connexion…" : "Se connecter"}
           </button>

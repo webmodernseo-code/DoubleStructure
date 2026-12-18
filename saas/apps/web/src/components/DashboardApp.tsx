@@ -817,6 +817,7 @@ export function DashboardApp({ initialData }: { initialData: DashboardData }) {
       if (!res.ok) throw new Error(json.error || "Erreur d'envoi MT5");
       const orderId = Number(json.order?.id);
       if (!Number.isSafeInteger(orderId) || orderId <= 0) throw new Error("Réponse MT5 invalide");
+      notify("ok", `Ordre #${orderId} transmis au Worker MT5 — attente de confirmation…`);
       for (let attempt = 0; attempt < 60; attempt++) {
         await new Promise((resolve) => setTimeout(resolve, 2000));
         const statusResponse = await fetch(`/api/mt5/orders?id=${orderId}`);

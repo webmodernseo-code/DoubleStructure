@@ -9,8 +9,8 @@ export async function GET() {
   try {
     const sql = getSql();
     const accounts = await sql`
-      SELECT id,label,login,server,account_mode,currency,balance,connection_status,
-             connection_message,scan_enabled,last_checked_at,created_at
+      SELECT id,label,login,server,account_mode,currency,balance,equity,margin_free,margin_used,floating_profit,
+             connection_status,connection_message,scan_enabled,last_checked_at,created_at
       FROM mt5_accounts WHERE is_active = true ORDER BY created_at ASC
     `;
     return NextResponse.json({ accounts }, { headers: { "Cache-Control": "no-store" } });
@@ -44,7 +44,7 @@ export async function POST(req: NextRequest) {
         connection_message = NULL,
         last_checked_at = NULL,
         updated_at = NOW()
-      RETURNING id,label,login,server,account_mode,currency,balance,connection_status,connection_message,scan_enabled,last_checked_at,created_at
+      RETURNING id,label,login,server,account_mode,currency,balance,equity,margin_free,margin_used,floating_profit,connection_status,connection_message,scan_enabled,last_checked_at,created_at
     `;
     return NextResponse.json({ account }, { status: 201, headers: { "Cache-Control": "no-store" } });
   } catch (error) {

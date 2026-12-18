@@ -107,9 +107,14 @@ interface Mt5AccountRow {
   account_mode: "demo" | "contest" | "real" | null;
   currency: string | null;
   balance: number | null;
+  equity: number | null;
+  margin_free: number | null;
+  margin_used: number | null;
+  floating_profit: number | null;
   connection_status: "not_tested" | "pending" | "connected" | "failed";
   connection_message: string | null;
   scan_enabled: boolean;
+  last_checked_at?: string | null;
 }
 
 interface DashboardData {
@@ -239,6 +244,7 @@ export function DashboardApp({ initialData }: { initialData: DashboardData }) {
   const [busy, setBusy] = useState<string | null>(null);
   const [toast, setToast] = useState<{ type: "ok" | "err"; text: string } | null>(null);
   const [mt5Accounts, setMt5Accounts] = useState<Mt5AccountRow[]>([]);
+  const [selectedMt5Id, setSelectedMt5Id] = useState<string>("");
   const [mt5AccountForm, setMt5AccountForm] = useState({ label: "", login: "", server: "", password: "" });
   const [orderDraft, setOrderDraft] = useState<{
     tradeId: number;
@@ -417,6 +423,10 @@ export function DashboardApp({ initialData }: { initialData: DashboardData }) {
 
   useEffect(() => {
     void loadMt5Accounts().catch(() => undefined);
+    const id = window.setInterval(() => {
+      void loadMt5Accounts().catch(() => undefined);
+    }, 30000);
+    return () => window.clearInterval(id);
   }, []);
 
   const saveMt5Account = async () => {
@@ -1568,7 +1578,145 @@ export function DashboardApp({ initialData }: { initialData: DashboardData }) {
           {/* ==================== 1. DASHBOARD ==================== */}
           {tab === "pilote" && (
             <div className="space-y-5">
-              <DemoAccount />
+              {/* Carte MT5 Live synchronisée H24 (Balance, Moyens / Équité, Marge libre, Profit flottant) */}
+              {(() => {
+                const connected = mt5Accounts.filter((a) => a.connection_status === "connected");
+                const activeAcc =
+                  connected.find((a) => String(a.id) === selectedMt5Id) ??
+                  connected.find((a) => a.scan_enabled) ??
+                  connected[0] ??
+                  null;
+                if (!activeAcc) return <DemoAccount />;
+                const cur = activeAcc.currency || "EUR";
+                const fmtMoney = (v: number | null | undefined) => {
+                  if (v == null || !Number.isFinite(Number(v))) return "—";
+                  try {
+                    return new Intl.NumberFormat("fr-FR", {
+                      style: "currency",
+                      currency: cur,
+                      minimumFractionDigits: 2,
+                      maximumFractionDigits: 2,
+                    }).format(Number(v));
+                  } catch {
+                    return `${Number(v).toFixed(2)} ${cur}`;
+                  }
+                };
+                const bal = activeAcc.balance != null ? Number(activeAcc.balance) : null;
+                const eq = activeAcc.equity != null ? Number(activeAcc.equity) : bal;
+                const mf = activeAcc.margin_free != null ? Number(activeAcc.margin_free) : eq;
+                const mu = activeAcc.margin_used != null ? Number(activeAcc.margin_used) : 0;
+                const fp =
+                  activeAcc.floating_profit != null
+                    ? Number(activeAcc.floating_profit)
+                    : bal != null && eq != null
+                      ? eq - bal
+                      : 0;
+                const lastSync = activeAcc.last_checked_at
+                  ? new Date(activeAcc.last_checked_at).toLocaleTimeString("fr-FR", {
+                      timeZone: "Europe/Paris",
+                      hour: "2-digit",
+                      minute: "2-digit",
+                      second: "2-digit",
+                    })
+                  : null;
+
+                return (
+                  <div className="ac-card p-4 sm:p-5 space-y-3.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2.5">
+                      <div className="flex flex-wrap items-center gap-2 min-w-0">
+                        <span className="inline-flex items-center gap-1.5 h-6 px-2.5 rounded-full border border-[var(--success-border)] bg-[var(--success-bg)] text-[11px] font-medium text-[var(--success)]">
+                          <span className="size-1.5 rounded-full bg-[var(--success)]" />
+                          MT5 en direct
+                        </span>
+                        <span className="text-[13.5px] font-semibold text-[var(--foreground)] truncate">
+                          {activeAcc.label}
+                        </span>
+                        <span className="font-mono text-[12px] text-[var(--text-muted)]">
+                          #{activeAcc.login} · {activeAcc.server}
+                        </span>
+                        <span className="inline-flex h-5 px-2 items-center rounded-md bg-[var(--surface-inset)] border border-[var(--border)] font-mono text-[10.5px] font-medium text-[var(--text-secondary)]">
+                          {activeAcc.account_mode === "real" ? "RÉEL" : activeAcc.account_mode === "contest" ? "CONTEST" : "DÉMO"}
+                        </span>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        {connected.length > 1 && (
+                          <select
+                            aria-label="Sélectionner le compte MT5 à afficher"
+                            value={String(activeAcc.id)}
+                            onChange={(e) => setSelectedMt5Id(e.target.value)}
+                            className="h-8 rounded-[8px] border border-[var(--border-control)] bg-[var(--input-bg)] px-2.5 text-[12px] text-[var(--foreground)] focus:outline-none focus:border-[var(--brand-primary)]"
+                          >
+                            {connected.map((a) => (
+                              <option key={a.id} value={String(a.id)}>
+                                {a.label} ({a.login})
+                              </option>
+                            ))}
+                          </select>
+                        )}
+                        {lastSync && (
+                          <span className="text-[11.5px] font-mono text-[var(--text-muted)]">
+                            Synchro {lastSync}
+                          </span>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => void loadMt5Accounts().catch(() => undefined)}
+                          className="btn-surface inline-flex items-center gap-1 h-8 px-2.5 text-[12px] font-medium cursor-pointer"
+                          title="Actualiser les données MT5"
+                        >
+                          <RefreshCw className="size-3" />
+                          Actualiser
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+                      <div className="rounded-[10px] border border-[var(--border-subtle)] bg-[var(--surface-inset)] p-3.5">
+                        <p className="text-[11.5px] text-[var(--text-muted)]">Balance (Solde)</p>
+                        <p className="text-[19px] font-bold font-mono tabular-nums text-[var(--foreground)] mt-1">
+                          {fmtMoney(bal)}
+                        </p>
+                      </div>
+
+                      <div className="rounded-[10px] border border-[var(--border-subtle)] bg-[var(--surface-inset)] p-3.5">
+                        <p className="text-[11.5px] text-[var(--text-muted)]">Moyens (Équité)</p>
+                        <p className="text-[19px] font-bold font-mono tabular-nums text-[var(--foreground)] mt-1">
+                          {fmtMoney(eq)}
+                        </p>
+                      </div>
+
+                      <div className="rounded-[10px] border border-[var(--border-subtle)] bg-[var(--surface-inset)] p-3.5">
+                        <p className="text-[11.5px] text-[var(--text-muted)]">Marge libre</p>
+                        <p className="text-[19px] font-bold font-mono tabular-nums text-[var(--foreground)] mt-1">
+                          {fmtMoney(mf)}
+                        </p>
+                        {mu > 0 && (
+                          <p className="text-[11px] font-mono text-[var(--text-muted)] mt-0.5">
+                            Utilisée : {fmtMoney(mu)}
+                          </p>
+                        )}
+                      </div>
+
+                      <div className="rounded-[10px] border border-[var(--border-subtle)] bg-[var(--surface-inset)] p-3.5">
+                        <p className="text-[11.5px] text-[var(--text-muted)]">Profit flottant</p>
+                        <p
+                          className={`text-[19px] font-bold font-mono tabular-nums mt-1 ${
+                            fp > 0
+                              ? "text-[var(--success)]"
+                              : fp < 0
+                                ? "text-[var(--danger)]"
+                                : "text-[var(--foreground)]"
+                          }`}
+                        >
+                          {fp > 0 ? "+" : ""}
+                          {fmtMoney(fp)}
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })()}
               {/* 4 KPI Cards */}
               <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
                 <div className="ac-card p-5">

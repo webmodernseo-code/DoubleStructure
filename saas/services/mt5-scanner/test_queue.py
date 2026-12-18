@@ -339,6 +339,10 @@ class AccountChecksTests(unittest.TestCase):
             "account_mode": "demo",
             "currency": "EUR",
             "balance": 25000.0,
+            "equity": 25000.0,
+            "margin_free": 25000.0,
+            "margin_used": 0.0,
+            "floating_profit": 0.0,
         })
         self.assertNotIn("super-secret-password", str(payload))
         self.mt.shutdown.assert_called_once()

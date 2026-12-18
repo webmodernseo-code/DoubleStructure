@@ -162,11 +162,19 @@ def process_mt5_account_checks():
             account = mt5.account_info()
             if not is_matching_mt5_account(account, expected):
                 raise RuntimeError("Le login ou le serveur MT5 ne correspond pas au compte demandé.")
+            eq = getattr(account, "equity", None)
+            mf = getattr(account, "margin_free", None)
+            mu = getattr(account, "margin", None)
+            pr = getattr(account, "profit", None)
             result.update({
                 "status": "connected",
                 "account_mode": account_mode_name(account),
                 "currency": account.currency,
                 "balance": float(account.balance),
+                "equity": float(eq) if eq is not None else float(account.balance),
+                "margin_free": float(mf) if mf is not None else float(account.balance),
+                "margin_used": float(mu) if mu is not None else 0.0,
+                "floating_profit": float(pr) if pr is not None else 0.0,
             })
         except Exception:
             result["status"] = "failed"
@@ -876,6 +884,52 @@ def process_price_alerts():
         mt5.shutdown()
 
 
+def sync_connected_mt5_accounts_metrics():
+    """Synchronise Solde, Équité (Moyens), Marge libre et Profit flottant de chaque compte MT5 connecté."""
+    if mt5 is None:
+        return
+    try:
+        response = requests.get(
+            f"{SAAS_API_URL}/api/mt5/accounts/worker?mode=connected",
+            headers={"x-scanner-key": SCANNER_API_KEY},
+            timeout=15,
+        )
+        response.raise_for_status()
+        accounts = response.json().get("accounts", [])
+    except Exception:
+        return
+
+    for expected in accounts:
+        try:
+            if not initialize_mt5(expected):
+                continue
+            account = mt5.account_info()
+            if not is_matching_mt5_account(account, expected):
+                continue
+            payload = {
+                "account_id": int(expected["id"]),
+                "sync_metrics": True,
+                "account_mode": account_mode_name(account),
+                "currency": account.currency,
+                "balance": round(float(account.balance), 2),
+                "equity": round(float(getattr(account, "equity", account.balance)), 2),
+                "margin_free": round(float(getattr(account, "margin_free", account.balance)), 2),
+                "margin_used": round(float(getattr(account, "margin", 0.0)), 2),
+                "floating_profit": round(float(getattr(account, "profit", 0.0)), 2),
+            }
+            requests.patch(
+                f"{SAAS_API_URL}/api/mt5/accounts/worker",
+                json=payload,
+                headers={"x-scanner-key": SCANNER_API_KEY},
+                timeout=15,
+            )
+        except Exception:
+            pass
+        finally:
+            if mt5 is not None:
+                mt5.shutdown()
+
+
 if __name__ == "__main__":
     verify_worker_dependencies()
     print(f"Worker MT5 Double Structure démarré (intervalle : {DEFAULT_INTERVAL_HOURS}h -> {SAAS_API_URL})")
@@ -883,11 +937,17 @@ if __name__ == "__main__":
     last_scan_ts = 0.0
     last_sync_ts = 0.0
     last_alerts_ts = 0.0
+    last_metrics_ts = 0.0
     while True:
         try:
             process_mt5_account_checks()
             # 1) Vérifie la file d'ordres MT5 toutes les 10s (ouverture, modif SL/TP, clôture)
             process_mt5_order_queue()
+
+            # 1b) Synchronise Solde / Moyens (Équité) / Marge libre des comptes connectés toutes les 30s
+            if time.time() - last_metrics_ts >= 30:
+                sync_connected_mt5_accounts_metrics()
+                last_metrics_ts = time.time()
 
             # 2) Vérifie les alertes de prix programmées toutes les 20s (notification uniquement)
             if time.time() - last_alerts_ts >= 20:

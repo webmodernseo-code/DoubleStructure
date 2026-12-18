@@ -13,7 +13,10 @@ import {
   Clock,
   Copy,
   ExternalLink,
+  Eye,
+  EyeOff,
   ImagePlus,
+  Lock,
   LogOut,
   Mail,
   Maximize2,
@@ -262,6 +265,47 @@ export function DashboardApp({ initialData }: { initialData: DashboardData }) {
   const [scanHoursInput, setScanHoursInput] = useState<string>(String(initialData.settings.scan_interval_hours));
   const [weeklyQuotaInput, setWeeklyQuotaInput] = useState<string>(String(initialData.settings.weekly_quota));
   const [emailInput, setEmailInput] = useState<string>(initialData.settings.alert_email);
+  const [pwCurrent, setPwCurrent] = useState("");
+  const [pwNew, setPwNew] = useState("");
+  const [pwConfirm, setPwConfirm] = useState("");
+  const [showPw, setShowPw] = useState(false);
+
+  const changeDashboardPassword = async () => {
+    if (!pwCurrent || !pwNew || !pwConfirm) {
+      notify("err", "Remplis tous les champs de mot de passe.");
+      return;
+    }
+    if (pwNew.length < 8) {
+      notify("err", "Le nouveau mot de passe doit contenir au moins 8 caractères.");
+      return;
+    }
+    if (pwNew !== pwConfirm) {
+      notify("err", "La confirmation ne correspond pas au nouveau mot de passe.");
+      return;
+    }
+    setBusy("password-change");
+    try {
+      const res = await fetch("/api/auth/password", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          currentPassword: pwCurrent,
+          newPassword: pwNew,
+          confirmPassword: pwConfirm,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || "Modification impossible.");
+      setPwCurrent("");
+      setPwNew("");
+      setPwConfirm("");
+      notify("ok", "Mot de passe du Dashboard mis à jour avec succès.");
+    } catch (e) {
+      notify("err", e instanceof Error ? e.message : "Erreur lors de la modification.");
+    } finally {
+      setBusy(null);
+    }
+  };
 
   const [showNewTrade, setShowNewTrade] = useState(false);
   const [newTradePair, setNewTradePair] = useState<string>("USD/CAD");
@@ -3304,6 +3348,84 @@ export function DashboardApp({ initialData }: { initialData: DashboardData }) {
                     ))}
                   </div>
                 )}
+              </div>
+
+              {/* Sécurité : Changement du mot de passe du Dashboard */}
+              <div className="ac-card p-5 space-y-4 lg:col-span-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <Lock className="size-4 text-[var(--brand-primary)]" />
+                    <h2 className="text-[14.5px] font-semibold text-[var(--foreground)]">
+                      Sécurité · Mot de passe du Dashboard
+                    </h2>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setShowPw((v) => !v)}
+                    className="btn-surface inline-flex items-center gap-1.5 h-8 px-2.5 text-[12px] font-medium cursor-pointer"
+                  >
+                    {showPw ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />}
+                    {showPw ? "Masquer" : "Afficher"}
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                  <div>
+                    <label className="block text-[12px] font-medium text-[var(--foreground)] mb-1">
+                      Mot de passe actuel
+                    </label>
+                    <input
+                      type={showPw ? "text" : "password"}
+                      autoComplete="current-password"
+                      value={pwCurrent}
+                      onChange={(e) => setPwCurrent(e.target.value)}
+                      placeholder="Mot de passe actuel"
+                      className="w-full h-10 rounded-[9px] border border-[var(--border-control)] bg-[var(--input-bg)] px-3 text-[13px] text-[var(--foreground)] focus:outline-none focus:border-[var(--brand-primary)]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[12px] font-medium text-[var(--foreground)] mb-1">
+                      Nouveau mot de passe
+                    </label>
+                    <input
+                      type={showPw ? "text" : "password"}
+                      autoComplete="new-password"
+                      value={pwNew}
+                      onChange={(e) => setPwNew(e.target.value)}
+                      placeholder="8 caractères minimum"
+                      className="w-full h-10 rounded-[9px] border border-[var(--border-control)] bg-[var(--input-bg)] px-3 text-[13px] text-[var(--foreground)] focus:outline-none focus:border-[var(--brand-primary)]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[12px] font-medium text-[var(--foreground)] mb-1">
+                      Confirmer le nouveau mot de passe
+                    </label>
+                    <input
+                      type={showPw ? "text" : "password"}
+                      autoComplete="new-password"
+                      value={pwConfirm}
+                      onChange={(e) => setPwConfirm(e.target.value)}
+                      placeholder="Répète le nouveau mot de passe"
+                      className="w-full h-10 rounded-[9px] border border-[var(--border-control)] bg-[var(--input-bg)] px-3 text-[13px] text-[var(--foreground)] focus:outline-none focus:border-[var(--brand-primary)]"
+                    />
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                  <span className="inline-flex items-center gap-1.5 text-[12px] text-[var(--text-secondary)]">
+                    <ShieldCheck className="size-3.5 text-[var(--success)] shrink-0" />
+                    Stockage haché scrypt salé dans Neon · Effet immédiat à la prochaine connexion
+                  </span>
+                  <button
+                    type="button"
+                    disabled={busy === "password-change" || !pwCurrent || !pwNew || !pwConfirm}
+                    onClick={() => void changeDashboardPassword()}
+                    className="btn-jade inline-flex items-center gap-1.5 h-9 px-4 text-[13px] font-medium disabled:opacity-45 cursor-pointer"
+                  >
+                    <Lock className="size-3.5" />
+                    {busy === "password-change" ? "Mise à jour…" : "Changer le mot de passe"}
+                  </button>
+                </div>
               </div>
             </div>
           )}

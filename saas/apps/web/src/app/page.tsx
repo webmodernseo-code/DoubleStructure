@@ -13,7 +13,10 @@ export default async function HomePage() {
     sql`SELECT * FROM alert_logs ORDER BY created_at DESC LIMIT 20`,
   ]);
 
-  const settings = settingsRows[0] as AccountSettings;
+  const rawSettings = (settingsRows[0] ?? {}) as Record<string, unknown>;
+  const { dashboard_password_hash: _hash, ...safeSettings } = rawSettings;
+  void _hash;
+  const settings = safeSettings as unknown as AccountSettings;
   const risk = computeRiskSummary(settings, trades as TradeRow[]);
 
   return (

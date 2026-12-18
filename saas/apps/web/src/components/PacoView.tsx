@@ -6,6 +6,7 @@ import {
   Check,
   Copy,
   Download,
+  History,
   ImagePlus,
   Mic,
   Pencil,
@@ -204,6 +205,7 @@ export function PacoView({ draft, onDraftConsumed, onNotify, onOpportunitySaved 
   const [recordSeconds, setRecordSeconds] = useState(0);
   const [transcribing, setTranscribing] = useState(false);
   const [threadSearch, setThreadSearch] = useState("");
+  const [showMobileThreads, setShowMobileThreads] = useState(false);
   const [copiedMsgId, setCopiedMsgId] = useState<number | null>(null);
   const [loadingThreads, setLoadingThreads] = useState(true);
   const [previewImg, setPreviewImg] = useState<string | null>(null);
@@ -716,14 +718,27 @@ export function PacoView({ draft, onDraftConsumed, onNotify, onOpportunitySaved 
             {openaiConfigured ? modelName : "GEMINI_API_KEY / OPENAI_API_KEY à configurer"}
           </span>
           {subTab === "chat" && (
-            <button
-              type="button"
-              onClick={startNewThread}
-              className="btn-jade inline-flex items-center gap-1.5 h-8 px-3.5 text-[12px] font-medium shrink-0 cursor-pointer"
-            >
-              <Plus className="size-3.5" />
-              Nouveau chat
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={() => setShowMobileThreads((v) => !v)}
+                className="lg:hidden btn-surface inline-flex items-center gap-1.5 h-8 px-3 text-[12px] font-medium shrink-0 cursor-pointer"
+              >
+                <History className="size-3.5" />
+                Historique ({threads.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowMobileThreads(false);
+                  startNewThread();
+                }}
+                className="btn-jade inline-flex items-center gap-1.5 h-8 px-3.5 text-[12px] font-medium shrink-0 cursor-pointer"
+              >
+                <Plus className="size-3.5" />
+                Nouveau chat
+              </button>
+            </>
           )}
         </div>
       </div>
@@ -735,10 +750,14 @@ export function PacoView({ draft, onDraftConsumed, onNotify, onOpportunitySaved 
       )}
 
       {subTab === "chat" ? (
-        <div className="grid grid-cols-1 lg:grid-cols-[240px_1fr] gap-4 min-h-[580px]">
+        <div className="grid grid-cols-1 lg:grid-cols-[248px_1fr] gap-4 h-[calc(100dvh-215px)] min-h-[520px] max-h-[820px]">
           {/* Threads rail with search */}
-          <aside className="ac-card p-3 flex flex-col gap-2.5 max-h-[640px] min-w-0">
-            <div className="flex items-center justify-between px-1.5 pb-1.5 border-b border-[var(--border-subtle)]">
+          <aside
+            className={`${
+              showMobileThreads ? "flex max-h-[260px] lg:max-h-none" : "hidden lg:flex"
+            } ac-card p-3 flex-col gap-2.5 h-full min-h-0 min-w-0 overflow-hidden`}
+          >
+            <div className="flex items-center justify-between px-1.5 pb-1.5 border-b border-[var(--border-subtle)] shrink-0">
               <span className="text-[12px] font-semibold text-[var(--foreground)]">
                 Historique
               </span>
@@ -746,7 +765,7 @@ export function PacoView({ draft, onDraftConsumed, onNotify, onOpportunitySaved 
                 {threads.length}
               </span>
             </div>
-            <div className="relative">
+            <div className="relative shrink-0">
               <Search className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 size-3.5 text-[var(--text-muted)]" />
               <input
                 type="text"
@@ -757,7 +776,7 @@ export function PacoView({ draft, onDraftConsumed, onNotify, onOpportunitySaved 
                 className="w-full h-8 rounded-[9px] border border-[var(--border)] bg-[var(--input-bg)] pr-3 text-[12px] text-[var(--foreground)] placeholder:text-[var(--text-muted)]"
               />
             </div>
-            <div className="flex-1 overflow-y-auto space-y-1">
+            <div className="flex-1 min-h-0 overflow-y-auto space-y-1">
               {loadingThreads ? (
                 <p className="px-2 py-4 text-[12px] text-[var(--text-muted)]">Chargement…</p>
               ) : threads.filter((t) => !threadSearch.trim() || t.title.toLowerCase().includes(threadSearch.trim().toLowerCase())).length === 0 ? (
@@ -786,7 +805,10 @@ export function PacoView({ draft, onDraftConsumed, onNotify, onOpportunitySaved 
                         )}
                         <button
                           type="button"
-                          onClick={() => selectThread(Number(t.id))}
+                          onClick={() => {
+                            setShowMobileThreads(false);
+                            void selectThread(Number(t.id));
+                          }}
                           className="flex flex-1 min-w-0 items-center gap-2 text-left cursor-pointer"
                           title={t.title}
                         >
@@ -809,7 +831,7 @@ export function PacoView({ draft, onDraftConsumed, onNotify, onOpportunitySaved 
           </aside>
 
           {/* Main Chat Panel (composer integrated at bottom) */}
-          <section className="ac-card flex flex-col max-h-[640px] min-h-[540px] overflow-hidden">
+          <section className="ac-card flex flex-col h-full min-h-0 min-w-0 overflow-hidden">
             {/* Messages list */}
             <div
               ref={messagesContainerRef}
@@ -818,7 +840,7 @@ export function PacoView({ draft, onDraftConsumed, onNotify, onOpportunitySaved 
                 const distFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
                 userScrolledUpRef.current = distFromBottom > 60;
               }}
-              className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-4"
+              className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-5 space-y-4"
             >
               {messages.length === 0 ? (
                 <div className="h-full flex flex-col items-center justify-center text-center max-w-md mx-auto py-8 space-y-4">
@@ -1181,7 +1203,7 @@ export function PacoView({ draft, onDraftConsumed, onNotify, onOpportunitySaved 
             </div>
 
             {/* Integrated Composer */}
-            <div className="border-t border-[var(--border)] bg-[var(--surface)] p-3 space-y-2.5">
+            <div className="shrink-0 border-t border-[var(--border)] bg-[var(--surface)] p-3 sm:p-3.5 space-y-2.5">
               {replyTo && (
                 <div className="flex items-center justify-between gap-2 rounded-[10px] border-l-[3px] border-l-[var(--brand-primary)] border border-[var(--border)] bg-[var(--surface-inset)] px-3 py-2 text-[12px]">
                   <div className="min-w-0">
@@ -1277,7 +1299,7 @@ export function PacoView({ draft, onDraftConsumed, onNotify, onOpportunitySaved 
                 </div>
               )}
 
-              <div className="flex items-end gap-2">
+              <div className="rounded-[14px] border border-[var(--border-control)] bg-[var(--input-bg)] focus-within:border-[var(--brand-primary)] transition">
                 <input
                   ref={fileInputRef}
                   type="file"
@@ -1291,35 +1313,6 @@ export function PacoView({ draft, onDraftConsumed, onNotify, onOpportunitySaved 
                     e.target.value = "";
                   }}
                 />
-                <button
-                  type="button"
-                  disabled={attachedImages.length >= 5}
-                  onClick={() => fileInputRef.current?.click()}
-                  title={`Joindre jusqu'à 5 captures (${attachedImages.length}/5)`}
-                  aria-label="Joindre des captures de graphique"
-                  className="btn-surface relative inline-flex size-10 shrink-0 items-center justify-center cursor-pointer disabled:opacity-45"
-                >
-                  <ImagePlus className="size-4" />
-                  {attachedImages.length > 0 && (
-                    <span className="absolute -top-1 -right-1 inline-flex size-4 items-center justify-center rounded-full bg-[var(--brand-primary)] text-[9.5px] font-bold text-white">
-                      {attachedImages.length}
-                    </span>
-                  )}
-                </button>
-                <button
-                  type="button"
-                  disabled={transcribing}
-                  onClick={() => (recording ? stopVoiceRecording(false) : void startVoiceRecording())}
-                  title={recording ? "Arrêter et transcrire" : "Note vocale"}
-                  aria-label={recording ? "Arrêter et transcrire" : "Note vocale"}
-                  className={`inline-flex size-10 shrink-0 items-center justify-center rounded-[10px] border transition cursor-pointer ${
-                    recording
-                      ? "border-[var(--danger)] bg-[var(--danger-bg)] text-[var(--danger)]"
-                      : "btn-surface"
-                  }`}
-                >
-                  {recording ? <Square className="size-3.5 fill-current" /> : <Mic className="size-4" />}
-                </button>
                 <textarea
                   ref={textareaRef}
                   rows={2}
@@ -1346,31 +1339,72 @@ export function PacoView({ draft, onDraftConsumed, onNotify, onOpportunitySaved 
                       void sendMessage();
                     }
                   }}
-                  placeholder="Pose ta question à Paco, dicte une note vocale ou colle jusqu'à 5 captures (Ctrl+V)..."
-                  className="flex-1 resize-none rounded-[9px] border border-[var(--border-control)] bg-[var(--input-bg)] px-3 py-2 text-[13px] text-[var(--foreground)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--brand-primary)] transition"
+                  placeholder="Écris à Paco, dicte une note vocale ou colle jusqu'à 5 captures (Ctrl+V)…"
+                  className="block w-full min-h-[54px] max-h-[160px] resize-none bg-transparent px-3.5 pt-3 pb-1.5 text-[13.5px] leading-relaxed text-[var(--foreground)] placeholder:text-[var(--text-muted)] focus:outline-none"
                 />
-                {sending ? (
-                  <button
-                    type="button"
-                    onClick={stopGeneration}
-                    title="Interrompre la réponse de Paco"
-                    aria-label="Interrompre la réponse de Paco"
-                    className="inline-flex h-10 px-4 shrink-0 items-center justify-center gap-1.5 rounded-[10px] border border-[var(--danger-border)] bg-[var(--danger-bg)] text-[var(--danger)] text-[13px] font-medium hover:brightness-110 transition cursor-pointer"
-                  >
-                    <Square className="size-3.5 fill-current" />
-                    <span className="hidden sm:inline">Stop</span>
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    disabled={transcribing || (!input.trim() && attachedImages.length === 0)}
-                    onClick={() => void sendMessage()}
-                    className="btn-jade inline-flex h-10 px-4 shrink-0 items-center justify-center gap-1.5 text-[13px] disabled:opacity-40 cursor-pointer"
-                  >
-                    <Send className="size-3.5" />
-                    <span className="hidden sm:inline">Envoyer</span>
-                  </button>
-                )}
+                <div className="flex items-center justify-between gap-2 px-2.5 pb-2.5 pt-1">
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={attachedImages.length >= 5}
+                      onClick={() => fileInputRef.current?.click()}
+                      title={`Joindre jusqu'à 5 captures (${attachedImages.length}/5)`}
+                      aria-label="Joindre des captures de graphique"
+                      className="btn-surface relative inline-flex h-8 px-2.5 shrink-0 items-center justify-center gap-1.5 text-[12px] font-medium cursor-pointer disabled:opacity-45"
+                    >
+                      <ImagePlus className="size-3.5" />
+                      <span className="hidden sm:inline">Capture</span>
+                      {attachedImages.length > 0 && (
+                        <span className="inline-flex min-w-[16px] h-4 px-1 items-center justify-center rounded-full bg-[var(--brand-primary)] text-[10px] font-bold text-white">
+                          {attachedImages.length}
+                        </span>
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={transcribing}
+                      onClick={() => (recording ? stopVoiceRecording(false) : void startVoiceRecording())}
+                      title={recording ? "Arrêter et transcrire" : "Note vocale"}
+                      aria-label={recording ? "Arrêter et transcrire" : "Note vocale"}
+                      className={`inline-flex h-8 px-2.5 shrink-0 items-center justify-center gap-1.5 rounded-[9px] border text-[12px] font-medium transition cursor-pointer ${
+                        recording
+                          ? "border-[var(--danger)] bg-[var(--danger-bg)] text-[var(--danger)]"
+                          : "btn-surface"
+                      }`}
+                    >
+                      {recording ? <Square className="size-3 fill-current" /> : <Mic className="size-3.5" />}
+                      <span className="hidden sm:inline">{recording ? "Arrêter" : "Vocal"}</span>
+                    </button>
+                  </div>
+
+                  <div className="flex items-center gap-2.5">
+                    <span className="hidden md:inline text-[11px] text-[var(--text-muted)]">
+                      Entrée pour envoyer
+                    </span>
+                    {sending ? (
+                      <button
+                        type="button"
+                        onClick={stopGeneration}
+                        title="Interrompre la réponse de Paco"
+                        aria-label="Interrompre la réponse de Paco"
+                        className="inline-flex h-8 px-3.5 shrink-0 items-center justify-center gap-1.5 rounded-[9px] border border-[var(--danger-border)] bg-[var(--danger-bg)] text-[var(--danger)] text-[12.5px] font-medium hover:brightness-110 transition cursor-pointer"
+                      >
+                        <Square className="size-3 fill-current" />
+                        <span>Stop</span>
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={transcribing || (!input.trim() && attachedImages.length === 0)}
+                        onClick={() => void sendMessage()}
+                        className="btn-jade inline-flex h-8 px-3.5 shrink-0 items-center justify-center gap-1.5 text-[12.5px] disabled:opacity-40 cursor-pointer"
+                      >
+                        <Send className="size-3.5" />
+                        <span>Envoyer</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
               </div>
             </div>
           </section>

@@ -47,6 +47,7 @@ import {
   PacoNavIcon,
   PipelineNavIcon,
   PlaybookNavIcon,
+  RadarNavIcon,
   SettingsNavIcon,
   type NavIconProps,
 } from "./PremiumIcons";
@@ -54,6 +55,7 @@ import { PacoView, type PacoDraftPayload } from "./PacoView";
 import { PlaybookView } from "./PlaybookView";
 import { NewsView } from "./NewsView";
 import { AlertsView, type AlertDraftPayload } from "./AlertsView";
+import { RadarView } from "./RadarView";
 import { CHECKLIST_12_ITEMS, FOREX_28_PAIRS, S2_TYPES, TIMEFRAMES } from "@/lib/constants";
 import { estimateLotSize, type AccountSettings, type RiskSummary, type TradeRow } from "@/lib/risk";
 
@@ -151,7 +153,7 @@ function DemoAccount() {
   </div>;
 }
 
-type TabKey = "pilote" | "pipeline" | "charts" | "journal" | "news" | "alerts" | "paco" | "playbook" | "settings";
+type TabKey = "pilote" | "radar" | "pipeline" | "charts" | "journal" | "news" | "alerts" | "paco" | "playbook" | "settings";
 
 function formatEur(val: number): string {
   return new Intl.NumberFormat("fr-FR", {
@@ -271,6 +273,79 @@ export function DashboardApp({ initialData }: { initialData: DashboardData }) {
   const [tradeLevelsDraft, setTradeLevelsDraft] = useState<Record<number, { entry: string; sl: string; tp: string }>>({});
   const [chartPair, setChartPair] = useState<string>(initialData.opportunities[0]?.pair || "EUR/USD");
   const [chartTf, setChartTf] = useState<string>(initialData.opportunities[0]?.timeframe || "H1");
+  const [ecoEvents, setEcoEvents] = useState<
+    Array<{
+      id: string;
+      title: string;
+      titleFr?: string;
+      currency: string;
+      date: string;
+      impact: "High" | "Medium" | "Low" | "Holiday";
+      isDsCritical: boolean;
+    }>
+  >([]);
+  const [ecoLoaded, setEcoLoaded] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    fetch("/api/news", { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((json) => {
+        if (!active || !json) return;
+        if (Array.isArray(json.events)) setEcoEvents(json.events);
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (active) setEcoLoaded(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const getAutoNewsForPair = (pair: string) => {
+    const parts = pair
+      .toUpperCase()
+      .split("/")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const now = Date.now();
+    const minTs = now - 2 * 60 * 60 * 1000;
+    const maxTs = now + 7 * 24 * 60 * 60 * 1000;
+    return ecoEvents
+      .filter((ev) => {
+        if (!parts.includes(ev.currency.toUpperCase())) return false;
+        if (!ev.isDsCritical && ev.impact !== "High") return false;
+        const ts = Date.parse(ev.date);
+        return Number.isFinite(ts) && ts >= minTs && ts <= maxTs;
+      })
+      .sort((a, b) => Date.parse(a.date) - Date.parse(b.date));
+  };
+
+  const formatEcoShortTime = (iso: string) => {
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return "";
+    return d.toLocaleString("fr-FR", {
+      timeZone: "Europe/Paris",
+      weekday: "short",
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+  };
+
+  const autoNewsByPair = useMemo(() => {
+    const map: Record<string, string> = {};
+    for (const opp of data.opportunities) {
+      if (map[opp.pair] !== undefined) continue;
+      const matches = getAutoNewsForPair(opp.pair);
+      if (matches.length > 0) {
+        const first = matches[0];
+        map[opp.pair] = `${first.currency} · ${first.titleFr || first.title} (${formatEcoShortTime(first.date)})`;
+      }
+    }
+    return map;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ecoEvents, data.opportunities]);
 
   useEffect(() => {
     const attr = document.documentElement.getAttribute("data-theme");
@@ -852,7 +927,8 @@ export function DashboardApp({ initialData }: { initialData: DashboardData }) {
 
   const navItems: { key: TabKey; label: string; icon: (props: NavIconProps) => React.ReactNode; badge?: string; badgeTone?: "green" | "neutral" }[] = [
     { key: "pilote", label: "Dashboard", icon: DashboardNavIcon },
-    { key: "pipeline", label: "Pipeline", icon: PipelineNavIcon, badge: String(activeOppCount), badgeTone: "green" },
+    { key: "radar", label: "Radar 28 FX", icon: RadarNavIcon, badge: String(activeOppCount), badgeTone: "green" },
+    { key: "pipeline", label: "Pipeline", icon: PipelineNavIcon, badge: String(data.opportunities.filter((o) => o.phase === "Surveillance" || o.phase === "En cours").length), badgeTone: "neutral" },
     { key: "charts", label: "Graphiques", icon: ChartsNavIcon },
     { key: "journal", label: "Journal", icon: JournalNavIcon, badge: String(data.trades.length), badgeTone: "neutral" },
     { key: "news", label: "Annonces", icon: NewsNavIcon },
@@ -866,6 +942,10 @@ export function DashboardApp({ initialData }: { initialData: DashboardData }) {
     pilote: {
       title: "Vue d’ensemble",
       subtitle: `${settings.account_name} · ${formatEur(risk.initialCapital)} · M30 / H1 / H2 prioritaires`,
+    },
+    radar: {
+      title: "Radar 28 FX",
+      subtitle: "Hiérarchisation par fiabilité Double Structure (Priorité A → C) · Synchronisé en 1 clic avec le Pipeline",
     },
     pipeline: {
       title: "Pipeline",
@@ -957,7 +1037,7 @@ export function DashboardApp({ initialData }: { initialData: DashboardData }) {
               </p>
             )}
             <ul className="space-y-1">
-              {navItems.slice(0, 6).map((item) => {
+              {navItems.slice(0, 7).map((item) => {
                 const Icon = item.icon;
                 const isActive = tab === item.key;
                 return (
@@ -1679,6 +1759,45 @@ export function DashboardApp({ initialData }: { initialData: DashboardData }) {
             </div>
           )}
 
+          {/* ==================== 1b. RADAR 28 FX (SYNCHRONISÉ PIPELINE) ==================== */}
+          {tab === "radar" && (
+            <RadarView
+              opportunities={data.opportunities}
+              openTradePairs={data.trades.filter((t) => t.status === "En cours").map((t) => t.pair)}
+              autoNewsByPair={autoNewsByPair}
+              busyKey={busy}
+              onPromoteToPipeline={async (opp) => {
+                await patchOpportunity(
+                  opp.id,
+                  { phase: "Surveillance" },
+                  `${opp.pair} (${opp.timeframe}) basculée en Surveillance dans le Pipeline.`
+                );
+              }}
+              onRejectOpportunity={async (opp) => {
+                await patchOpportunity(
+                  opp.id,
+                  { phase: "Rejeté" },
+                  `${opp.pair} (${opp.timeframe}) écartée du Radar et du Pipeline.`
+                );
+              }}
+              onOpenInPipeline={() => {
+                setPhaseFilter("Surveillance");
+                setTab("pipeline");
+              }}
+              onOpenChart={(pair, tf) => {
+                setChartPair(pair);
+                setChartTf(tf);
+                setTab("charts");
+              }}
+              onCreateAlert={(draft) => {
+                setAlertDraft(draft);
+                setTab("alerts");
+              }}
+              onAskPaco={(question, contextLabel) => askPaco({ message: question, contextLabel })}
+              onRefresh={refresh}
+            />
+          )}
+
           {/* ==================== 2. PIPELINE ==================== */}
           {tab === "pipeline" && (
             <div className="space-y-4">
@@ -1780,7 +1899,7 @@ export function DashboardApp({ initialData }: { initialData: DashboardData }) {
                           {openChartOppId === opp.id ? "Masquer le graphique TradingView" : "Afficher le graphique TradingView réel"}
                         </button>
                         {openChartOppId === opp.id && (
-                          <TradingViewChart pair={opp.pair} timeframe={opp.timeframe} height={340} theme={theme} />
+                          <TradingViewChart pair={opp.pair} timeframe={opp.timeframe} height={440} theme={theme} />
                         )}
                       </div>
 
@@ -1788,23 +1907,74 @@ export function DashboardApp({ initialData }: { initialData: DashboardData }) {
                         {opp.trigger_condition}
                       </div>
 
-                      {/* Annonces économiques & notes persistantes directement éditables dans le Pipeline */}
+                      {/* Annonces économiques automatiques (synchronisées calendrier H24) & notes persistantes */}
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                        <div className="rounded-[10px] border border-[var(--warning-border)] bg-[var(--warning-bg)]/60 p-3 space-y-1">
-                          <label className="block text-[11.5px] font-semibold text-[var(--warning)]">
-                            Annonces économiques à surveiller (NFP, CPI, FOMC, taux)
-                          </label>
-                          <input
-                            defaultValue={opp.news_warning}
-                            onBlur={(e) => {
-                              if (e.target.value !== opp.news_warning) {
-                                patchOpportunity(opp.id, { news_warning: e.target.value }, "Annonce économique enregistrée.");
-                              }
-                            }}
-                            placeholder="Ex. Mercredi 14h30 Ventes au détail USD, Jeudi 14h15 BCE..."
-                            className="w-full h-8 rounded-[8px] border border-[var(--warning-border)] bg-[var(--input-bg)] px-2.5 text-[12px] text-[var(--foreground)] focus:outline-none"
-                          />
-                        </div>
+                        {(() => {
+                          const pairEvents = getAutoNewsForPair(opp.pair);
+                          const hasEvents = pairEvents.length > 0;
+                          return (
+                            <div
+                              className={`rounded-[10px] border p-3 space-y-1.5 ${
+                                hasEvents
+                                  ? "border-[var(--warning-border)] bg-[var(--warning-bg)]/60"
+                                  : "border-[var(--border)] bg-[var(--sidebar)]"
+                              }`}
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <span
+                                  className={`text-[11.5px] font-semibold ${
+                                    hasEvents ? "text-[var(--warning)]" : "text-[var(--foreground)]"
+                                  }`}
+                                >
+                                  Annonces économiques ({opp.pair})
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => setTab("news")}
+                                  className="text-[11.5px] font-medium text-[var(--brand-text)] hover:underline cursor-pointer"
+                                >
+                                  Calendrier
+                                </button>
+                              </div>
+                              {!ecoLoaded ? (
+                                <p className="text-[12px] text-[var(--text-muted)]">
+                                  Vérification du calendrier économique…
+                                </p>
+                              ) : hasEvents ? (
+                                <div className="space-y-1">
+                                  {pairEvents.slice(0, 2).map((ev) => (
+                                    <div
+                                      key={ev.id}
+                                      className="flex items-center justify-between gap-2 rounded-[7px] border border-[var(--warning-border)]/70 bg-[var(--surface)] px-2.5 py-1.5 text-[12px]"
+                                    >
+                                      <div className="flex items-center gap-1.5 min-w-0">
+                                        <span className="inline-flex h-5 px-1.5 items-center rounded bg-[var(--warning-bg)] font-mono text-[10.5px] font-semibold text-[var(--warning)] shrink-0">
+                                          {ev.currency}
+                                        </span>
+                                        <span className="truncate font-medium text-[var(--foreground)]" title={ev.titleFr || ev.title}>
+                                          {ev.titleFr || ev.title}
+                                        </span>
+                                      </div>
+                                      <span className="font-mono text-[11px] text-[var(--text-secondary)] shrink-0">
+                                        {formatEcoShortTime(ev.date)}
+                                      </span>
+                                    </div>
+                                  ))}
+                                  {pairEvents.length > 2 && (
+                                    <p className="text-[11px] text-[var(--warning)]">
+                                      +{pairEvents.length - 2} autre(s) annonce(s) cette semaine
+                                    </p>
+                                  )}
+                                </div>
+                              ) : (
+                                <div className="flex items-center gap-1.5 h-8 rounded-[8px] border border-[var(--border-subtle)] bg-[var(--surface-inset)] px-2.5 text-[12px] text-[var(--text-secondary)]">
+                                  <CheckCircle2 className="size-3.5 text-[var(--success)] shrink-0" />
+                                  <span>Aucune annonce économique</span>
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })()}
                         <div className="rounded-[10px] border border-[var(--border)] bg-[var(--sidebar)] p-3 space-y-1">
                           <div className="flex items-center justify-between">
                             <label className="block text-[11.5px] font-semibold text-[var(--foreground)]">
@@ -2012,7 +2182,7 @@ export function DashboardApp({ initialData }: { initialData: DashboardData }) {
                 )}
               </div>
 
-              <TradingViewChart pair={chartPair} timeframe={chartTf} height={600} theme={theme} />
+              <TradingViewChart pair={chartPair} timeframe={chartTf} height={700} theme={theme} />
 
               <p className="text-[12px] text-[var(--text-muted)] px-1">
                 Astuce : le widget gratuit TradingView ne sauvegarde pas les dessins après rafraîchissement. Pour conserver un tracé définitivement, colle une capture (<kbd className="font-mono px-1 py-0.5 rounded bg-[var(--surface-inset)] border border-[var(--border)] text-[11px]">Ctrl+V</kbd>) dans ta fiche Journal ou clique sur « Ouvrir sur TradingView » pour sauvegarder sur ton compte TradingView.
@@ -3039,22 +3209,23 @@ export function DashboardApp({ initialData }: { initialData: DashboardData }) {
         aria-label="Navigation principale mobile"
         className="fixed inset-x-0 bottom-0 z-30 border-t border-[var(--border)] bg-[var(--topbar)] px-2 pt-1.5 pb-[max(0.5rem,env(safe-area-inset-bottom))] lg:hidden"
       >
-        <ul className="mx-auto grid max-w-md grid-cols-5 items-center gap-1">
+        <ul className="mx-auto flex items-center gap-1 overflow-x-auto">
           {navItems
-            .filter((i) => ["pilote", "pipeline", "charts", "journal", "paco"].includes(i.key))
+            .filter((i) => i.key !== "settings")
             .map((item) => {
             const Icon = item.icon;
             const isActive = tab === item.key;
-            const showDot = item.key === "pipeline" && activeOppCount > 0;
+            const showDot = (item.key === "radar" || item.key === "pipeline") && activeOppCount > 0;
+            const shortLabel = item.key === "radar" ? "Radar" : item.label;
             return (
-              <li key={item.key} className="min-w-0">
+              <li key={item.key} className="min-w-[64px] flex-1 shrink-0">
                 <button
                   type="button"
                   aria-current={isActive ? "page" : undefined}
                   onClick={() => setTab(item.key)}
-                  className={`relative flex min-h-12 w-full flex-col items-center justify-center gap-1 rounded-xl px-1 text-[10.5px] font-medium transition-colors cursor-pointer ${
+                  className={`relative flex min-h-12 w-full flex-col items-center justify-center gap-1 rounded-xl px-1.5 text-[10.5px] font-medium transition-colors cursor-pointer ${
                     isActive
-                      ? "bg-[var(--surface-selected)] text-[var(--brand-text)]"
+                      ? "bg-[var(--surface-selected)] text-[var(--foreground)] font-semibold"
                       : "text-[var(--text-muted)] hover:text-[var(--foreground)]"
                   }`}
                 >
@@ -3064,7 +3235,7 @@ export function DashboardApp({ initialData }: { initialData: DashboardData }) {
                       <span className="absolute -right-1 -top-0.5 size-2 rounded-full bg-[var(--brand-primary)]" />
                     )}
                   </span>
-                  <span className="truncate">{item.label}</span>
+                  <span className="truncate">{shortLabel}</span>
                 </button>
               </li>
             );
@@ -3175,7 +3346,7 @@ export function DashboardApp({ initialData }: { initialData: DashboardData }) {
             {/* Studio Body: Large Real TradingView Chart + Right Validation Column */}
             <div className="flex-1 overflow-y-auto grid grid-cols-1 lg:grid-cols-12 gap-4 p-4 bg-[var(--background)]">
               <div className="lg:col-span-8 space-y-3">
-                <TradingViewChart pair={studioOpp.pair} timeframe={studioOpp.timeframe} height={520} theme={theme} />
+                <TradingViewChart pair={studioOpp.pair} timeframe={studioOpp.timeframe} height={580} theme={theme} />
                 <div className="ac-card p-3.5 text-[12.5px] text-[var(--foreground)]">
                   <strong>Condition :</strong> {studioOpp.trigger_condition}
                 </div>

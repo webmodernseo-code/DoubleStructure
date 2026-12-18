@@ -242,6 +242,8 @@ export function computeRiskSummary(settings: AccountSettings, trades: TradeRow[]
     blockReason = `Profit Management activé : plancher mensuel +${monthlyFloorPct} % atteint.`;
   } else if (monthlyCurrentPct <= -settings.monthly_limit_pct) {
     blockReason = `Plafond de perte mensuel (−${settings.monthly_limit_pct} %) atteint.`;
+  } else if (openRiskPct + currentRiskPct > Number(settings.daily_limit_pct) + 1e-6) {
+    blockReason = `Exposition ouverte maximale atteinte (${openRiskPct} % non-BE + ${currentRiskPct} % > ${settings.daily_limit_pct} % / jour) — passe une position en Break-Even pour libérer du risque.`;
   } else if (weeklyTakenCount >= weeklyQuota) {
     blockReason = `Quota hebdomadaire atteint (${weeklyTakenCount}/${weeklyQuota}) — Focus Trade Management.`;
   }

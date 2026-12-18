@@ -14,6 +14,7 @@ import {
   Copy,
   ExternalLink,
   ImagePlus,
+  LogOut,
   Mail,
   Maximize2,
   Moon,
@@ -292,6 +293,15 @@ export function DashboardApp({ initialData }: { initialData: DashboardData }) {
   const askPaco = (payload: PacoDraftPayload) => {
     setPacoDraft(payload);
     setTab("paco");
+  };
+
+  const handleLogout = async () => {
+    setBusy("logout");
+    try {
+      await fetch("/api/auth/logout", { method: "POST" });
+    } finally {
+      window.location.assign("/login");
+    }
   };
 
   const openChartTab = (pair: string, timeframe: string) => {
@@ -1042,6 +1052,15 @@ export function DashboardApp({ initialData }: { initialData: DashboardData }) {
               <Mail className="size-4" />
               {busy === "mail-briefing" ? "Envoi..." : "Briefing email"}
             </button>
+            <button
+              type="button"
+              onClick={() => void handleLogout()}
+              disabled={busy === "logout"}
+              className="w-full inline-flex items-center justify-center gap-1.5 h-8 px-3 rounded-[9px] text-[12.5px] font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--danger)] transition disabled:opacity-50 cursor-pointer"
+            >
+              <LogOut className="size-3.5" />
+              {busy === "logout" ? "Déconnexion…" : "Se déconnecter"}
+            </button>
           </div>
         )}
       </div>
@@ -1330,6 +1349,17 @@ export function DashboardApp({ initialData }: { initialData: DashboardData }) {
                 <Moon className="size-3.5" />
               </button>
             </div>
+
+            <button
+              type="button"
+              onClick={() => void handleLogout()}
+              disabled={busy === "logout"}
+              title="Se déconnecter"
+              aria-label="Se déconnecter"
+              className="lg:hidden inline-flex size-8 items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--surface)] text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--danger)] disabled:opacity-50 cursor-pointer"
+            >
+              <LogOut className="size-4" />
+            </button>
           </div>
         </header>
 

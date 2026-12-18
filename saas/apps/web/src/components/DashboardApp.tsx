@@ -780,7 +780,7 @@ export function DashboardApp({ initialData }: { initialData: DashboardData }) {
 
   const confirmOrderToMt5 = async () => {
     if (!orderDraft) return;
-    const account = mt5Accounts.find((row) => row.id === Number(orderAccountId) && row.connection_status === "connected");
+    const account = mt5Accounts.find((row) => String(row.id) === String(orderAccountId) && row.connection_status === "connected");
     if (!account) { notify("err", "Choisis un compte MT5 connecté."); return; }
     const confirmed = window.confirm(
       `CONFIRMATION FINALE — ${account.label}\nLogin : ${account.login}\nServeur : ${account.server}\nCompte : ${account.account_mode === "real" ? "RÉEL" : account.account_mode === "contest" ? "CONTEST" : "DÉMO"}\n\n${orderDraft.direction} ${orderDraft.pair}\nLot : ${orderDraft.lotSize}\nSL : ${orderDraft.stopLoss}\nTP : ${orderDraft.takeProfit}\n\nCette action transmettra un ordre à MT5.`
@@ -795,7 +795,7 @@ export function DashboardApp({ initialData }: { initialData: DashboardData }) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           trade_id: Number(params.tradeId),
-          mt5_account_id: account.id,
+          mt5_account_id: Number(account.id),
           pair: params.pair,
           direction: params.direction,
           lot_size: Number(params.lotSize),
@@ -3252,14 +3252,14 @@ export function DashboardApp({ initialData }: { initialData: DashboardData }) {
             </div>
             <label className="block text-[12px] font-medium">Compte destinataire
               <select value={orderAccountId} onChange={(e) => setOrderAccountId(e.target.value)} className="mt-1 h-10 w-full rounded-lg border border-[var(--border-control)] bg-[var(--surface)] px-3 text-[13px]">
-                {mt5Accounts.filter((account) => account.connection_status === "connected").map((account) => <option key={account.id} value={account.id}>{account.label} · {account.login} · {account.server} · {account.account_mode === "real" ? "RÉEL" : account.account_mode === "contest" ? "CONTEST" : "DÉMO"}</option>)}
+                {mt5Accounts.filter((account) => account.connection_status === "connected").map((account) => <option key={account.id} value={String(account.id)}>{account.label} · {account.login} · {account.server} · {account.account_mode === "real" ? "RÉEL" : account.account_mode === "contest" ? "CONTEST" : "DÉMO"}</option>)}
               </select>
             </label>
             <div className="rounded-lg bg-[var(--sidebar)] p-3 text-[13px]">
               <p className="font-semibold">{orderDraft.direction} {orderDraft.pair} · {orderDraft.lotSize} lot</p>
               <p className="mt-1 text-[var(--text-muted)]">Stop loss : {orderDraft.stopLoss} · Take profit : {orderDraft.takeProfit}</p>
             </div>
-            {mt5Accounts.find((account) => account.id === Number(orderAccountId))?.account_mode === "real" && <p className="rounded-lg border border-[var(--danger-border)] bg-[var(--danger-bg)] p-3 text-[12px] font-semibold text-[var(--danger)]">Compte réel sélectionné : l'ordre affectera de l'argent réel.</p>}
+            {mt5Accounts.find((account) => String(account.id) === String(orderAccountId))?.account_mode === "real" && <p className="rounded-lg border border-[var(--danger-border)] bg-[var(--danger-bg)] p-3 text-[12px] font-semibold text-[var(--danger)]">Compte réel sélectionné : l'ordre affectera de l'argent réel.</p>}
             <p className="text-[11.5px] text-[var(--text-muted)]">Aucun ordre ne part avant le bouton ci-dessous et la confirmation finale avec le nom du compte.</p>
             <div className="flex justify-end gap-2">
               <button type="button" onClick={() => setOrderDraft(null)} className="btn-surface h-9 px-3 text-[12px]">Annuler</button>

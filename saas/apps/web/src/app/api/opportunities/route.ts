@@ -27,6 +27,8 @@ export async function POST(req: NextRequest) {
 
     const saved = [];
     for (const item of items) {
+      const safeFoundation =
+        item.foundation === "Two in One" ? "Two in One" : "Structure détachée";
       const existing = await sql`
         SELECT id, phase, alert_sent FROM opportunities
         WHERE pair = ${item.pair} AND timeframe = ${item.timeframe} AND phase IN ('Construction','Surveillance','En cours')
@@ -39,7 +41,7 @@ export async function POST(req: NextRequest) {
           UPDATE opportunities SET
             phase = ${item.phase ?? existing[0].phase},
             direction = ${item.direction},
-            foundation = ${item.foundation ?? "Structure détachée"},
+            foundation = ${safeFoundation},
             structure_1 = ${item.structure_1 ?? ""},
             structure_2 = ${item.structure_2 ?? ""},
             s2_type = ${item.s2_type ?? "Consolidation"},
@@ -67,7 +69,7 @@ export async function POST(req: NextRequest) {
             ema_100, ema_note, management_zones, swap_status, news_warning, comment, candles_json
           ) VALUES (
             ${item.pair}, ${item.phase ?? "Construction"}, ${item.direction}, ${item.timeframe},
-            ${item.foundation ?? "Structure détachée"}, ${item.structure_1 ?? ""}, ${item.structure_2 ?? ""},
+            ${safeFoundation}, ${item.structure_1 ?? ""}, ${item.structure_2 ?? ""},
             ${item.s2_type ?? "Consolidation"}, ${item.psych_zone ?? ""}, ${item.trigger_condition ?? ""},
             ${Number(item.entry_price)}, ${Number(item.stop_loss)}, ${Number(item.take_profit)},
             ${Number(item.estimated_rr)}, ${item.ema_100 !== undefined ? Number(item.ema_100) : null},

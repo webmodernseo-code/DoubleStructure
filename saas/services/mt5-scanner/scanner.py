@@ -355,7 +355,7 @@ def analyze_dataframe(pair: str, tf_name: str, df: pd.DataFrame, swap_long: floa
                 "phase": phase,
                 "direction": direction,
                 "timeframe": tf_name,
-                "foundation": "À confirmer manuellement",
+                "foundation": "Structure détachée",
                 "structure_1": structure_1,
                 "structure_2": (
                     f"Consolidation {s2_days} jours ({round(s2_low, digits)} – {round(s2_high, digits)})"
@@ -487,21 +487,26 @@ def process_mt5_order_queue():
             timeout=15,
         )
         if resp.status_code != 200:
+            print(f"[MT5 QUEUE] GET /api/mt5/orders -> HTTP {resp.status_code}", flush=True)
             return
         orders = resp.json().get("orders", [])
         if not orders:
             return
+        print(f"[MT5 QUEUE] {len(orders)} ordre(s) en attente détecté(s).", flush=True)
         worker_config = get_worker_config(force=True)
-    except Exception:
+    except Exception as exc:
+        print(f"[MT5 QUEUE] Erreur lecture file : {exc}", flush=True)
         return
 
     try:
         for candidate in orders:
             expected = get_mt5_account_credentials(int(candidate["mt5_account_id"]))
             if not initialize_mt5(expected):
+                print(f"[MT5 QUEUE] initialize_mt5 refusé pour ordre #{candidate['id']}.", flush=True)
                 continue
             account = mt5.account_info()
             if not is_matching_mt5_account(account, expected):
+                print(f"[MT5 QUEUE] Compte MT5 actif différent pour ordre #{candidate['id']}.", flush=True)
                 continue
             def transition(status, **fields):
                 return requests.patch(
@@ -511,6 +516,7 @@ def process_mt5_order_queue():
                 )
             claim = transition("processing")
             if claim.status_code != 200:
+                print(f"[MT5 QUEUE] Claim ordre #{candidate['id']} -> HTTP {claim.status_code} ({claim.text[:160]})", flush=True)
                 continue
             order = claim.json()["order"]
             if int(order.get("mt5_account_id") or 0) != int(expected["id"]):
@@ -683,7 +689,10 @@ def process_mt5_order_queue():
                 continue
             checked = mt5.order_check(req)
             if checked is None or checked.retcode != 0:
-                transition("failed", error_message="La vérification préalable MT5 a refusé l'ordre.")
+                rc = getattr(checked, "retcode", None)
+                cm = getattr(checked, "comment", "")
+                print(f"[MT5 QUEUE] order_check refusé ({symbol}) retcode={rc} comment={cm}", flush=True)
+                transition("failed", error_message=f"La vérification préalable MT5 a refusé l'ordre ({cm or rc}).")
                 continue
             current = mt5.account_info()
             if not is_matching_mt5_account(current, expected):
@@ -703,10 +712,12 @@ def process_mt5_order_queue():
                     timeout=15,
                 )
             else:
-                print(f"[MT5] Ordre refusé par le serveur MT5 ({symbol}).")
+                rc = getattr(result, "retcode", None)
+                cm = getattr(result, "comment", "")
+                print(f"[MT5] Ordre refusé par le serveur MT5 ({symbol}) retcode={rc} comment={cm}.", flush=True)
                 requests.patch(
                     f"{SAAS_API_URL}/api/mt5/orders",
-                    json={"id": int(order["id"]), "status": "failed", "error_message": "MT5 a refusé l'ordre. Vérifie les conditions du courtier."},
+                    json={"id": int(order["id"]), "status": "failed", "error_message": f"MT5 a refusé l'ordre ({cm or rc}). Vérifie les conditions du courtier."},
                     headers={"x-scanner-key": SCANNER_API_KEY},
                     timeout=15,
                 )

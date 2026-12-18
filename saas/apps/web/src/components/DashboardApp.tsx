@@ -715,6 +715,21 @@ export function DashboardApp({ initialData }: { initialData: DashboardData }) {
     }
   };
 
+  const deleteOpportunity = async (opp: OpportunityRow) => {
+    if (!window.confirm(`Supprimer définitivement l'opportunité ${opp.pair} (${opp.timeframe}) du Pipeline ?`)) return;
+    setBusy(`del-opp-${opp.id}`);
+    try {
+      const res = await fetch(`/api/opportunities?id=${opp.id}`, { method: "DELETE" });
+      if (!res.ok) throw new Error("Impossible de supprimer l'opportunité.");
+      await refresh();
+      notify("ok", `${opp.pair} (${opp.timeframe}) retirée du Pipeline.`);
+    } catch (e) {
+      notify("err", e instanceof Error ? e.message : "Erreur de suppression");
+    } finally {
+      setBusy(null);
+    }
+  };
+
   const deleteTrade = async (id: number) => {
     setBusy(`del-${id}`);
     try {
@@ -2079,6 +2094,17 @@ export function DashboardApp({ initialData }: { initialData: DashboardData }) {
                               Valider le trade
                             </button>
                           )}
+                          <button
+                            type="button"
+                            onClick={() => void deleteOpportunity(opp)}
+                            disabled={busy === `del-opp-${opp.id}`}
+                            title="Supprimer cette opportunité du Pipeline"
+                            aria-label={`Supprimer ${opp.pair} du Pipeline`}
+                            className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-[9px] border border-[var(--border)] bg-[var(--surface)] text-[12px] font-medium text-[var(--text-muted)] hover:border-[var(--danger-border)] hover:bg-[var(--danger-bg)] hover:text-[var(--danger)] transition disabled:opacity-50 cursor-pointer"
+                          >
+                            <Trash2 className="size-3.5" />
+                            Retirer
+                          </button>
                         </div>
                       </div>
 

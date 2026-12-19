@@ -155,6 +155,31 @@ export async function POST(req: NextRequest) {
       }
     }
 
+    let linkedOpportunityId = opportunityId;
+    if (autoAction === "open_trade" && !linkedOpportunityId && direction && stopLoss && takeProfit) {
+      const riskDist = direction === "Achat" ? targetPrice - stopLoss : stopLoss - targetPrice;
+      const rewardDist = direction === "Achat" ? takeProfit - targetPrice : targetPrice - takeProfit;
+      const estRr = riskDist > 0 && rewardDist > 0 ? Number((rewardDist / riskDist).toFixed(2)) : 2.5;
+      const condSummary = conditionLabel(conditionType, targetPrice, targetPriceHigh);
+      const [createdOpp] = await sql`
+        INSERT INTO opportunities (
+          pair, phase, direction, timeframe, foundation, structure_1, structure_2, s2_type,
+          psych_zone, trigger_condition, entry_price, stop_loss, take_profit, estimated_rr,
+          ema_note, management_zones, swap_status, news_warning, comment, tv_chart_url
+        ) VALUES (
+          ${pair}, 'Surveillance', ${direction}, ${timeframe}, 'Structure détachée',
+          'Alerte armée manuellement', 'Setup en surveillance (alerte auto MT5 DÉMO)', 'Consolidation',
+          ${`Seuil ${targetPrice}`},
+          ${`Alerte auto MT5 DÉMO : ${condSummary}${waitCandleClose ? " (clôture bougie anti-doji)" : ""}`},
+          ${targetPrice}, ${stopLoss}, ${takeProfit}, ${estRr},
+          'Vérifié avant armement', '', 'Neutre', '',
+          ${note || "Créé automatiquement depuis l'onglet Alertes."}, ''
+        )
+        RETURNING id
+      `;
+      if (createdOpp?.id) linkedOpportunityId = Number(createdOpp.id);
+    }
+
     const [created] = await sql`
       INSERT INTO price_alerts (
         pair, timeframe, condition_type, target_price, target_price_high,
@@ -162,7 +187,7 @@ export async function POST(req: NextRequest) {
         auto_execute, auto_action, wait_candle_close, direction, stop_loss, take_profit, mt5_account_id
       ) VALUES (
         ${pair}, ${timeframe}, ${conditionType}, ${targetPrice}, ${targetPriceHigh},
-        ${alertCategory}, ${note}, ${opportunityId}, ${tradeId}, 'active',
+        ${alertCategory}, ${note}, ${linkedOpportunityId}, ${tradeId}, 'active',
         ${autoExecute}, ${autoAction}, ${waitCandleClose}, ${direction}, ${stopLoss}, ${takeProfit}, ${mt5AccountId}
       )
       RETURNING *
@@ -233,15 +258,18 @@ export async function PATCH(req: NextRequest) {
           const riskSummary = computeRiskSummary(settingsRow, allTrades as TradeRow[]);
           if (riskSummary.canTakeNewTrade) {
             const { lotSize } = estimateLotSize(String(updated.pair), entryExec, slNum, riskSummary.currentRiskAmount);
+            const oppIdNum = updated.opportunity_id ? Number(updated.opportunity_id) : null;
             const [createdTrade] = await sql`
               INSERT INTO trades (
-                pair, timeframe, direction, structure_2_type, foundation, entry_type,
-                status, entry_price, stop_loss, take_profit, risk_pct, risk_amount,
-                mt5_account_id, notes
+                opportunity_id, title, pair, timeframe, direction, structure_2, foundation, entry_type,
+                status, entry_price, stop_loss, take_profit, lot_size, risk_pct, risk_amount,
+                mt5_account_id, notes_entry
               ) VALUES (
+                ${oppIdNum},
+                ${`${String(updated.pair)} · ${String(updated.direction)} (Alerte auto)`},
                 ${String(updated.pair)}, ${String(updated.timeframe)}, ${String(updated.direction)},
                 'Consolidation', 'Structure détachée', 'Cassure directe',
-                'En cours', ${entryExec}, ${slNum}, ${tpNum},
+                'En cours', ${entryExec}, ${slNum}, ${tpNum}, ${lotSize},
                 ${riskSummary.currentRiskPct}, ${riskSummary.currentRiskAmount},
                 ${Number(updated.mt5_account_id)},
                 ${`Exécution automatique armée sur alerte #${updated.id}. ${String(updated.note || "")}`.trim()}
@@ -249,15 +277,18 @@ export async function PATCH(req: NextRequest) {
               RETURNING id
             `;
 
+            if (oppIdNum) {
+              await sql`UPDATE opportunities SET phase = 'En cours', updated_at = NOW() WHERE id = ${oppIdNum}`;
+            }
+
             await sql`
               INSERT INTO mt5_order_queue (
-                trade_id, pair, direction, volume, stop_loss, take_profit,
-                risk_eur, status, mt5_account_id, action_type, comment
+                trade_id, pair, direction, lot_size, stop_loss, take_profit,
+                risk_cap_eur, status, mt5_account_id, action_type
               ) VALUES (
                 ${Number(createdTrade.id)}, ${String(updated.pair)}, ${String(updated.direction)},
                 ${lotSize}, ${slNum}, ${tpNum}, ${riskSummary.currentRiskAmount},
-                'pending', ${Number(updated.mt5_account_id)}, 'open',
-                ${`DS Auto Alerte #${updated.id}`}
+                'pending', ${Number(updated.mt5_account_id)}, 'open'
               )
             `;
             autoExecSummary = `Ordre MT5 DÉMO (${acc.label}) mis en file : ${updated.direction} ${lotSize} lot(s) · SL ${slNum} · TP ${tpNum} · Fiche Journal #${createdTrade.id} créée.`;
@@ -283,13 +314,12 @@ export async function PATCH(req: NextRequest) {
             `;
             await sql`
               INSERT INTO mt5_order_queue (
-                trade_id, pair, direction, volume, stop_loss, take_profit,
-                risk_eur, status, mt5_account_id, action_type, target_ticket, comment
+                trade_id, pair, direction, lot_size, stop_loss, take_profit,
+                risk_cap_eur, status, mt5_account_id, action_type, target_ticket
               ) VALUES (
                 ${Number(tr.id)}, ${String(tr.pair)}, ${String(tr.direction)},
                 0, ${nextSl}, ${nextTp}, 0,
-                'pending', ${Number(tr.mt5_account_id)}, 'modify_sltp', ${Number(tr.mt5_ticket)},
-                ${`DS Auto SL/TP Alerte #${updated.id}`}
+                'pending', ${Number(tr.mt5_account_id)}, 'modify_sltp', ${Number(tr.mt5_ticket)}
               )
             `;
             autoExecSummary = `Déplacement auto SL/TP mis en file sur MT5 DÉMO (${acc.label}, ticket #${tr.mt5_ticket}) : SL → ${nextSl} · TP → ${nextTp}.`;

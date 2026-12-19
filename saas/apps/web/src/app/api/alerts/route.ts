@@ -99,6 +99,18 @@ export async function POST(req: NextRequest) {
     const sql = getSql();
 
     if (autoAction === "open_trade") {
+      if (opportunityId) {
+        const [linkedOpp] = await sql`SELECT id, phase FROM opportunities WHERE id = ${opportunityId}`;
+        if (linkedOpp && (linkedOpp.phase === "Construction" || linkedOpp.phase === "En consultation")) {
+          return NextResponse.json(
+            {
+              error:
+                "Sécurité Double Structure : impossible d'armer l'ouverture auto sur un setup En construction. Passe-le d'abord en Surveillance dans le Pipeline (ou laisse Notification seule).",
+            },
+            { status: 400 }
+          );
+        }
+      }
       if (!direction || !stopLoss || !takeProfit || !Number.isFinite(stopLoss) || !Number.isFinite(takeProfit)) {
         return NextResponse.json(
           { error: "Pour armer l'ouverture auto MT5, renseigne Sens (Achat/Vente), SL et TP." },
@@ -254,7 +266,18 @@ export async function PATCH(req: NextRequest) {
         const rewardDist = updated.direction === "Achat" ? tpNum - entryExec : entryExec - tpNum;
         const liveRR = riskDist > 0 && rewardDist > 0 ? rewardDist / riskDist : 0;
 
-        if (settingsRow && acc?.account_mode === "demo" && liveRR >= 2.5) {
+        const oppIdCheck = updated.opportunity_id ? Number(updated.opportunity_id) : null;
+        let oppStillConstruction = false;
+        if (oppIdCheck) {
+          const [linkedOpp] = await sql`SELECT phase FROM opportunities WHERE id = ${oppIdCheck}`;
+          if (linkedOpp && (linkedOpp.phase === "Construction" || linkedOpp.phase === "En consultation")) {
+            oppStillConstruction = true;
+          }
+        }
+
+        if (oppStillConstruction) {
+          autoExecSummary = "Exécution auto ignorée (l'opportunité est en phase Construction — notification seule envoyée).";
+        } else if (settingsRow && acc?.account_mode === "demo" && liveRR >= 2.5) {
           const riskSummary = computeRiskSummary(settingsRow, allTrades as TradeRow[]);
           if (riskSummary.canTakeNewTrade) {
             const { lotSize } = estimateLotSize(String(updated.pair), entryExec, slNum, riskSummary.currentRiskAmount);

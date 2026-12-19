@@ -981,24 +981,28 @@ export function DashboardApp({ initialData }: { initialData: DashboardData }) {
   };
 
   const filteredOpps = useMemo(() => {
-    if (phaseFilter === "Actives") {
-      return data.opportunities.filter(
-        (o) => o.phase === "Surveillance" || o.phase === "En consultation" || o.phase === "Construction" || o.phase === "En cours"
-      );
+    const pipelineOnly = data.opportunities.filter(
+      (o) => o.phase === "Construction" || o.phase === "Surveillance" || o.phase === "En consultation"
+    );
+    if (phaseFilter === "Actives") return pipelineOnly;
+    if (phaseFilter === "Construction") {
+      return pipelineOnly.filter((o) => o.phase === "Construction" || o.phase === "En consultation");
     }
-    if (phaseFilter === "Toutes") return data.opportunities;
-    return data.opportunities.filter((o) => o.phase === phaseFilter);
+    if (phaseFilter === "Surveillance") {
+      return pipelineOnly.filter((o) => o.phase === "Surveillance");
+    }
+    return pipelineOnly;
   }, [data.opportunities, phaseFilter]);
 
   const { settings, risk } = data;
   const activeOppCount = data.opportunities.filter(
-    (o) => o.phase === "Surveillance" || o.phase === "Construction"
+    (o) => o.phase === "Surveillance" || o.phase === "Construction" || o.phase === "En consultation"
   ).length;
 
   const navItems: { key: TabKey; label: string; icon: (props: NavIconProps) => React.ReactNode; badge?: string; badgeTone?: "green" | "neutral" }[] = [
     { key: "pilote", label: "Dashboard", icon: DashboardNavIcon },
     { key: "radar", label: "Radar 28 FX", icon: RadarNavIcon, badge: String(activeOppCount), badgeTone: "green" },
-    { key: "pipeline", label: "Pipeline", icon: PipelineNavIcon, badge: String(data.opportunities.filter((o) => o.phase === "Surveillance" || o.phase === "En cours").length), badgeTone: "neutral" },
+    { key: "pipeline", label: "Pipeline", icon: PipelineNavIcon, badge: String(activeOppCount), badgeTone: "neutral" },
     { key: "charts", label: "Graphiques", icon: ChartsNavIcon },
     { key: "journal", label: "Journal", icon: JournalNavIcon, badge: String(data.trades.length), badgeTone: "neutral" },
     { key: "news", label: "Annonces", icon: NewsNavIcon },
@@ -2009,21 +2013,51 @@ export function DashboardApp({ initialData }: { initialData: DashboardData }) {
           {/* ==================== 2. PIPELINE ==================== */}
           {tab === "pipeline" && (
             <div className="space-y-4">
-              <div className="flex flex-wrap items-center gap-1.5">
-                {["Actives", "En consultation", "Surveillance", "Construction", "En cours", "Rejeté", "Toutes"].map((p) => (
-                  <button
-                    key={p}
-                    type="button"
-                    onClick={() => setPhaseFilter(p)}
-                    className={`h-8 px-3 rounded-[8px] text-[12.5px] font-medium border transition cursor-pointer ${
-                      phaseFilter === p
-                        ? "bg-[var(--surface-selected)] text-[var(--foreground)] border-[var(--border-control)]"
-                        : "bg-[var(--surface)] text-[var(--text-secondary)] border-[var(--border)] hover:bg-[var(--surface-hover)]"
-                    }`}
-                  >
-                    {p}
-                  </button>
-                ))}
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {[
+                    {
+                      id: "Actives",
+                      label: "Toutes",
+                      count: data.opportunities.filter(
+                        (o) => o.phase === "Construction" || o.phase === "En consultation" || o.phase === "Surveillance"
+                      ).length,
+                    },
+                    {
+                      id: "Construction",
+                      label: "En construction",
+                      count: data.opportunities.filter(
+                        (o) => o.phase === "Construction" || o.phase === "En consultation"
+                      ).length,
+                    },
+                    {
+                      id: "Surveillance",
+                      label: "En surveillance",
+                      count: data.opportunities.filter((o) => o.phase === "Surveillance").length,
+                    },
+                  ].map((p) => (
+                    <button
+                      key={p.id}
+                      type="button"
+                      onClick={() => setPhaseFilter(p.id)}
+                      className={`inline-flex items-center gap-1.5 h-8 px-3 rounded-[8px] text-[12.5px] font-medium border transition cursor-pointer ${
+                        phaseFilter === p.id
+                          ? "bg-[var(--surface-selected)] text-[var(--foreground)] border-[var(--border-control)]"
+                          : "bg-[var(--surface)] text-[var(--text-secondary)] border-[var(--border)] hover:bg-[var(--surface-hover)]"
+                      }`}
+                    >
+                      <span>{p.label}</span>
+                      <span className="font-mono text-[11px] opacity-75">({p.count})</span>
+                    </button>
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setTab("journal")}
+                  className="text-[12px] font-medium text-[var(--brand-text)] hover:underline cursor-pointer"
+                >
+                  Trades en cours &amp; clôturés → Journal ({data.trades.length})
+                </button>
               </div>
 
               <div className="space-y-4">
@@ -2083,16 +2117,49 @@ export function DashboardApp({ initialData }: { initialData: DashboardData }) {
                             <Mail className="size-3.5" />
                             Alerte email
                           </button>
-                          {opp.phase !== "Rejeté" && opp.phase !== "Clôturé" && (
+                          {(opp.phase === "Construction" || opp.phase === "En consultation") && (
                             <button
                               type="button"
-                              onClick={() => takeOpportunity(opp)}
-                              disabled={busy === `take-${opp.id}`}
+                              onClick={() =>
+                                void updateOppPhase(
+                                  opp.id,
+                                  "Surveillance",
+                                  `${opp.pair} (${opp.timeframe}) passée en Surveillance.`
+                                )
+                              }
+                              disabled={busy === `opp-${opp.id}`}
                               className="btn-jade inline-flex items-center gap-1.5 h-8 px-3.5 text-[12.5px] font-medium disabled:opacity-50 cursor-pointer"
                             >
-                              <CheckCircle2 className="size-3.5" />
-                              Valider le trade
+                              <Target className="size-3.5" />
+                              Passer en Surveillance
                             </button>
+                          )}
+                          {opp.phase === "Surveillance" && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  void updateOppPhase(
+                                    opp.id,
+                                    "Construction",
+                                    `${opp.pair} (${opp.timeframe}) repassée en Construction.`
+                                  )
+                                }
+                                disabled={busy === `opp-${opp.id}`}
+                                className="btn-surface inline-flex items-center gap-1.5 h-8 px-3 text-[12px] font-medium disabled:opacity-50 cursor-pointer"
+                              >
+                                Repasser en Construction
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => takeOpportunity(opp)}
+                                disabled={busy === `take-${opp.id}`}
+                                className="btn-jade inline-flex items-center gap-1.5 h-8 px-3.5 text-[12.5px] font-medium disabled:opacity-50 cursor-pointer"
+                              >
+                                <CheckCircle2 className="size-3.5" />
+                                Valider le trade → Journal
+                              </button>
+                            </>
                           )}
                           <button
                             type="button"
